@@ -1,0 +1,198 @@
+#define _GNU_SOURCE
+#include "hd_manifest.h"
+
+#include <SDL3/SDL_stdinc.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/openat2.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+#define ALNUM "0123456789abcdefghijklmnopqrstuvwxyz"
+#define SEGMENT ALNUM "_-"
+#define MANIFEST_LIMIT (16 * 1024 * 1024)
+
+static const char *str(json_t *obj, const char *key)
+{
+    const char *s = json_string_value(json_object_get(obj, key));
+    return s ? s : "";
+}
+
+static int canonical(const char *s, int image)
+{
+    const char *prefix = image ? "images/" : "art/", *slash;
+    if (!s || strlen(s) > 512 || strncmp(s, prefix, strlen(prefix))) return 0;
+    s += strlen(prefix);
+    while ((slash = strchr(s, '/'))) {
+        if (slash == s || strspn(s, SEGMENT) != (size_t)(slash - s)) return 0;
+        s = slash + 1;
+    }
+    size_t n = strlen(s);
+    if (n <= 4 || strcmp(s + n - 4, image ? ".png" : ".art")) return 0;
+    return image ? strspn(s, SEGMENT) == n - 4 : strspn(s, SEGMENT ".") == n;
+}
+
+static int version(const char *s)
+{
+    int end = 0;
+    sscanf(s, "%*[0123456789].%*[0123456789].%*[0123456789]%n", &end);
+    return end != 0 && !s[end];
+}
+
+static int digest(const char *s)
+{
+    return strlen(s) == 64 && strspn(s, "0123456789abcdef") == 64;
+}
+
+static int integer(json_t *v, int lo, int hi)
+{
+    double n = json_number_value(v);
+    return json_is_number(v) && n >= lo && n <= hi && n == (int64_t)n;
+}
+
+static int index_of(json_t *obj, const char *key, int hi)
+{
+    json_t *v = json_object_get(obj, key);
+    return integer(v, 0, hi) ? (int)json_number_value(v) : -1;
+}
+
+static int pair(json_t *v, int lo, int hi)
+{
+    return json_array_size(v) == 2 && integer(json_array_get(v, 0), lo, hi)
+        && integer(json_array_get(v, 1), lo, hi);
+}
+
+static int resource_ok(json_t *r)
+{
+    int scale = index_of(r, "scale", 4), rotations = index_of(r, "rotations", 8);
+    int count = index_of(r, "frames_per_rotation", 4096);
+    json_t *frames = json_object_get(r, "frames"), *v;
+    size_t n = json_array_size(frames), i;
+    if (json_object_size(r) != 8 || !canonical(str(r, "art_path"), 0)
+        || !digest(str(r, "source_sha256")) || (scale != 2 && scale != 4)
+        || (rotations != 1 && rotations != 8) || count < 1
+        || !integer(json_object_get(r, "fps"), 1, 1000)
+        || !integer(json_object_get(r, "action_frame"), -1, count - 1)
+        || !n || n > 131072) return 0;
+
+    uint32_t seen[4096] = {0}; /* bounded independently of declared counts */
+    json_array_foreach(frames, i, v) {
+        int f = index_of(v, "frame", count - 1), d = index_of(v, "rotation", rotations - 1);
+        int p = index_of(v, "palette", 3);
+        if (json_object_size(v) != 8 || f < 0 || d < 0 || p < 0
+            || !pair(json_object_get(v, "logical_size"), 1, 16384)
+            || !pair(json_object_get(v, "anchor"), INT32_MIN, INT32_MAX)
+            || !pair(json_object_get(v, "offset"), INT32_MIN, INT32_MAX)
+            || !canonical(str(v, "image"), 1) || !digest(str(v, "image_sha256"))) return 0;
+        uint32_t bit = UINT32_C(1) << (8 * p + d);
+        if (seen[f] & bit) return 0;
+        seen[f] |= bit;
+    }
+    return 1;
+}
+
+static int index_resources(json_t *index, json_t *doc)
+{
+    const char *id = str(doc, "pack_id");
+    json_t *res = json_object_get(doc, "resources"), *entry;
+    size_t i, n = json_array_size(res);
+    if (json_object_size(doc) != 5 || !integer(json_object_get(doc, "schema_version"), 1, 1)
+        || !*id || !strchr(ALNUM, *id) || strlen(id) > 64 || id[strspn(id, SEGMENT ".")]
+        || !version(str(doc, "pack_version")) || strcmp(str(doc, "pixel_format"), "rgba8-srgb-straight")
+        || !n || n > 100000) return 0;
+    json_array_foreach(res, i, entry) {
+        const char *path = str(entry, "art_path");
+        if (!resource_ok(entry) || json_object_get(index, path) || json_object_set(index, path, entry)) return 0;
+    }
+    return 1;
+}
+
+/* Case-insensitive hosts must not silently open a differently spelled component. */
+static int unique_spelling(int fd, const char *name)
+{
+    DIR *dir = fdopendir(fd);
+    if (!dir) { close(fd); return 0; }
+    struct dirent *e;
+    int found = 0;
+    errno = 0;
+    while ((e = readdir(dir))) {
+        if (!strcmp(e->d_name, name)) found = 1;
+        else if (!SDL_strcasecmp(e->d_name, name)) { found = 0; break; }
+    }
+    int ok = found && !errno;
+    closedir(dir);
+    return ok;
+}
+
+/* Enumeration checks spelling; only the kernel resolves a prefix or file beneath root. */
+static FILE *open_beneath(int root, const char *path)
+{
+    struct open_how how = { .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV };
+    char prefix[513], *name = prefix;
+    strcpy(prefix, path);
+    int fd = openat(root, ".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    while (fd >= 0) {
+        char *slash = strchr(name, '/');
+        if (slash) *slash = 0;
+        if (!unique_spelling(fd, name)) return NULL; /* consumes directory fd */
+        how.flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC | (slash ? O_DIRECTORY : O_NOCTTY);
+        fd = syscall(SYS_openat2, root, prefix, &how, sizeof(how));
+        if (!slash) break;
+        *slash = '/';
+        name = slash + 1;
+    }
+    if (fd < 0) return NULL; /* including an unavailable openat2; no weaker fallback */
+    struct stat st;
+    FILE *fp = !fstat(fd, &st) && S_ISREG(st.st_mode) ? fdopen(fd, "rb") : NULL;
+    if (!fp) close(fd);
+    return fp;
+}
+
+FILE *hd_manifest_open_image(const HdManifest *pack, const char *path)
+{
+    return canonical(path, 1) ? open_beneath(pack->root_fd, path) : NULL;
+}
+
+static json_t *read_document(FILE *fp)
+{
+    struct stat st;
+    if (fstat(fileno(fp), &st) || st.st_size <= 0 || st.st_size > MANIFEST_LIMIT) return NULL;
+    size_t n = (size_t)st.st_size;
+    char *bytes = malloc(n);
+    json_t *doc = NULL;
+    if (bytes && fread(bytes, 1, n, fp) == n && fgetc(fp) == EOF && !ferror(fp)
+        && !memchr(bytes, 0, n)) doc = json_loadb(bytes, n, JSON_REJECT_DUPLICATES, NULL);
+    free(bytes);
+    return doc;
+}
+
+size_t hd_manifests_load(HdManifest *out, const char *const *roots, size_t count)
+{
+    size_t used = 0;
+    for (size_t i = 0; i < count; i++) {
+        int fd = open(roots[i], O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        FILE *fp = fd < 0 ? NULL : open_beneath(fd, "manifest.json");
+        json_t *doc = fp ? read_document(fp) : NULL;
+        if (fp) fclose(fp);
+        json_t *index = json_object();
+        if (doc && index && index_resources(index, doc)) {
+            out[used++] = (HdManifest){fd, doc, index};
+        } else {
+            hd_manifest_close(&(HdManifest){fd, doc, index});
+            fprintf(stderr, "HD: disabled root %zu: unreadable or invalid v1 manifest\n", i);
+        }
+    }
+    return used;
+}
+
+void hd_manifest_close(HdManifest *pack)
+{
+    if (pack->root_fd >= 0) close(pack->root_fd);
+    json_decref(pack->by_art);
+    json_decref(pack->document);
+}

@@ -1,0 +1,16 @@
+#ifndef TIG_HD_MANIFEST_H
+#define TIG_HD_MANIFEST_H
+#include <jansson.h>
+#include <stdio.h>
+
+/* Entries own their directory descriptor and JSON. Borrow values until close. */
+typedef struct HdManifest {
+    int root_fd;
+    json_t *document, *by_art;
+} HdManifest;
+
+/* Call once per configuration generation. out has count slots, highest priority first. */
+size_t hd_manifests_load(HdManifest *out, const char *const *roots, size_t count);
+void hd_manifest_close(HdManifest *pack);
+FILE *hd_manifest_open_image(const HdManifest *pack, const char *path);
+#endif

@@ -72,6 +72,8 @@ def package(exe, build_dir, output):
     for name in resources.ASSETS:
         files['modern-ui/'+name] = (ROOT/'game/modern-ui'/name).read_bytes()
     cache = (build_dir/'CMakeCache.txt').read_text()
+    if notice := re.search(r'^ARC_HD_JANSSON_NOTICE:INTERNAL=(.+)$', cache, re.M):
+        files['ArcanumModern/licenses/jansson.txt'] = Path(notice[1]).read_bytes()
     for name, license_file in [('SDL3', 'LICENSE.txt'), ('SDL3_mixer', 'LICENSE.txt'),
                                ('fpattern', 'LICENSE'), ('zlib', 'LICENSE')]:
         match = re.search(r'^'+name+r'_SOURCE_DIR:[^=]+=(.+)$', cache, re.M)
