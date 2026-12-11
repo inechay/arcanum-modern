@@ -1,0 +1,19 @@
+#ifndef TIG_HD_GROUP_H
+#define TIG_HD_GROUP_H
+#include "hd_manifest.h"
+#include "hd_provenance.h"
+typedef struct HdSource HdSource;
+typedef struct { int w, h; unsigned char *rgba; } HdImage;
+typedef struct HdGroup HdGroup;
+
+/* Main-thread generation boundary (also on source changes). Roots borrowed until reconfigure; pins survive. */
+void hd_groups_configure(HdManifest *roots, size_t count, size_t resident, size_t staging, int renderer_axis);
+bool hd_groups_enabled(void);
+HdSource *hd_source_prepare(const char *winner, const HdStamp stamp);
+void hd_source_release(HdSource *source);
+/* Before paint only: pin the result (NULL = original) for the action. Pass -1 for custom/unknown palettes. */
+HdGroup *tig_art_hd_begin(tig_art_id_t id, int palette);
+HdGroup *hd_group_pin(HdSource *source, int effective_palette);
+const HdImage *hd_group_frame(const HdGroup *group, int rotation, int frame);
+void hd_group_release(HdGroup *group);
+#endif

@@ -26,6 +26,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build git python3 binutils unzip \
+            libpng-dev \
             libx11-dev libxext-dev libxrandr-dev libxi-dev libxinerama-dev libxcursor-dev \
             libasound2-dev libpulse-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libudev-dev
       - name: Check tactical camera and input handling
@@ -126,6 +127,8 @@ jobs:
           python3 tests/hd_slice/manifest.py build/linux-x64/first_party/tig/check-hd-manifest
           cmake --build build/linux-x64 --target check-hd-provenance
           python3 tests/hd_slice/provenance.py build/linux-x64/first_party/tig/check-hd-provenance
+          cmake --build build/linux-x64 --target check-hd-group
+          python3 tests/hd_slice/group.py build/linux-x64/first_party/tig/check-hd-group
       - name: Check Classic parity and opt-in work counters without game assets
         run: |
           cmake -S source -B build/linux-x64 -DARC_HD_SLICE=OFF -DARC_BENCH=OFF

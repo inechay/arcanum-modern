@@ -1,0 +1,179 @@
+#include "hd_group.h"
+#include "tig/art.h"
+#include "world_updates_codec.h"
+#include <png.h>
+#include <string.h>
+
+#define MIB ((size_t)1024 * 1024)
+static struct { HdManifest *roots; size_t count, limit, stage, used; int axis; } cfg;
+
+struct HdGroup { size_t refs, charge; int rot, count; HdImage images[]; };
+typedef struct { int32_t w, h, encoded, x, y, dx, dy; } HdGeometry;
+struct HdSource {
+    char path[TIG_MAX_PATH], sha[65];
+    int rot, count, fps, action, tried;
+    HdGroup *groups[4];
+    HdGeometry geometry[];
+};
+
+void hd_groups_configure(HdManifest *roots, size_t count, size_t resident, size_t staging, int axis) {
+    tig_art_flush(); /* only the normal ART cache; action pins are independent */
+    cfg.roots = roots; cfg.count = roots && count <= 64 ? count : 0; /* bounded, never truncate */
+    cfg.limit = SDL_min(resident, 256 * MIB);
+    cfg.stage = SDL_min(staging, 128 * MIB);
+    cfg.axis = SDL_clamp(axis, 0, 16384);
+}
+
+bool hd_groups_enabled(void) { return cfg.count != 0; }
+static bool fits(size_t bytes) { return cfg.used <= cfg.limit && bytes <= cfg.limit - cfg.used; }
+
+static void hash(char out[65], const void *ptr, size_t n) {
+    uint8_t bytes[32]; rw_sha256(ptr,n,bytes);
+    for (size_t i=0; i<32; ++i) snprintf(out+2*i, 3, "%02x", bytes[i]);
+}
+
+HdSource *hd_source_prepare(const char *winner, const HdStamp stamp) {
+    char path[TIG_MAX_PATH];
+    if (SDL_strlcpy(path, winner, sizeof(path)) >= sizeof(path)) return NULL;
+    for (char *p = path; *p; ++p) *p = *p == '\\' ? '/' : (char)SDL_tolower((unsigned char)*p);
+    size_t i = 0;
+    while (i < cfg.count && !json_object_get(cfg.roots[i].by_art, path)) ++i;
+    if (i == cfg.count) return NULL;
+    TigFile *stream = hd_verified_open(winner, stamp);
+    if (!stream) return NULL;
+    HdStamp current;
+    int n = tig_file_filelength(stream);
+    uint8_t *bytes = NULL;
+    HdSource *s = NULL;
+    if (n < 132 || (size_t)n > cfg.stage || !(bytes=malloc(n)) || tig_file_fread(bytes,1,n,stream)!=(size_t)n
+        || tig_file_fgetc(stream)!=EOF || tig_file_ferror(stream) || !hd_file_stamp(stream,current)
+        || memcmp(stamp,current,sizeof(current))) goto done;
+    /* Same LE32 wire fields as TIG art_read_header, before any mirror aliases. */
+    int32_t h[9]; memcpy(h, bytes, sizeof(h));
+    int rot=(h[0]&1)?1:8, count=h[8];
+    size_t offset=132+1024*(!!h[3]+!!h[4]+!!h[5]+!!h[6]);
+    if (count < 1 || count > 4096 || h[2]!=8) goto done;
+    size_t geom=rot*count*sizeof(HdGeometry), charge=sizeof(*s)+geom;
+    if (offset+geom>(size_t)n || !fits(charge) || !(s=calloc(1,charge))) goto done;
+    strcpy(s->path,path); hash(s->sha,bytes,n); memcpy(s->geometry,bytes+offset,geom);
+    s->rot=rot; s->count=count; s->fps=h[1]; s->action=h[7]; cfg.used+=charge;
+done:
+    free(bytes); tig_file_fclose(stream);
+    return s;
+}
+
+void hd_group_release(HdGroup *g) {
+    if (!g || --g->refs) return;
+    for (int i = 0; i < g->rot * g->count; ++i) free(g->images[i].rgba);
+    cfg.used -= g->charge;
+    free(g);
+}
+
+void hd_source_release(HdSource *s) {
+    if (!s) return;
+    for (int i = 0; i < 4; ++i) hd_group_release(s->groups[i]);
+    cfg.used -= sizeof(*s) + s->rot * s->count * sizeof(HdGeometry);
+    free(s);
+}
+
+typedef struct { const unsigned char *p; size_t n, budget; } Reader;
+static void read_png(png_structp png, png_bytep dst, size_t n) {
+    Reader *r = png_get_io_ptr(png);
+    if (n > r->n) png_error(png, "truncated PNG");
+    memcpy(dst, r->p, n); r->p += n; r->n -= n;
+}
+static void *png_alloc(png_structp png, size_t n) {
+    Reader *r = png_get_mem_ptr(png);
+    if (n > r->budget) return NULL;
+    r->budget -= n; /* conservative upper bound, even across internal reallocations */
+    return malloc(n);
+}
+static void png_drop(png_structp png, void *p) { (void)png; free(p); }
+static void png_bad(png_structp png, png_const_charp msg) { (void)msg; png_longjmp(png, 1); }
+
+static bool decode(HdImage *image, const unsigned char *bytes, size_t n) {
+    Reader r = {bytes, n, cfg.stage - n};
+    png_structp png = png_create_read_struct_2(PNG_LIBPNG_VER_STRING, NULL, png_bad, png_bad, &r, png_alloc, png_drop);
+    png_infop info = png ? png_create_info_struct(png) : NULL;
+    bool ok = false;
+    if (!info || setjmp(png_jmpbuf(png))) goto end;
+    png_set_read_fn(png, &r, read_png);
+    png_set_crc_action(png, PNG_CRC_ERROR_QUIT, PNG_CRC_ERROR_QUIT);
+    png_set_user_limits(png, cfg.axis, cfg.axis);
+    png_read_info(png, info);
+    if (png_get_image_width(png, info) != (unsigned)image->w || png_get_image_height(png, info) != (unsigned)image->h
+        || png_get_color_type(png, info) != PNG_COLOR_TYPE_RGBA || png_get_bit_depth(png, info) != 8
+        || !png_get_valid(png, info, PNG_INFO_sRGB) || png_get_valid(png, info, PNG_INFO_iCCP)) goto end;
+    int passes = png_set_interlace_handling(png);
+    for (int p = 0; p < passes; ++p)
+        for (int y = 0; y < image->h; ++y) png_read_row(png, image->rgba + (size_t)y * image->w * 4, NULL);
+    png_read_end(png, info);
+    ok = !r.n;
+end:
+    png_destroy_read_struct(&png, &info, NULL);
+    return ok;
+}
+
+static bool image_ok(HdManifest *root, json_t *f, HdImage *out) {
+    FILE *fp = hd_manifest_open_image(root, json_string_value(json_object_get(f, "image")));
+    if (!fp) return false;
+    long n = fseek(fp, 0, SEEK_END) ? -1 : ftell(fp);
+    unsigned char *bytes = n > 0 && (size_t)n < cfg.stage && !fseek(fp, 0, SEEK_SET) ? malloc(n) : NULL;
+    char digest[65];
+    bool ok = bytes && fread(bytes, 1, n, fp) == (size_t)n && fgetc(fp) == EOF && !ferror(fp);
+    if (ok) hash(digest, bytes, n);
+    ok = ok && !strcmp(digest, json_string_value(json_object_get(f, "image_sha256"))) && decode(out, bytes, n);
+    free(bytes); fclose(fp);
+    return ok;
+}
+
+static int num(json_t *o, const char *key) { return (int)json_number_value(json_object_get(o,key)); }
+static bool pair(json_t *o, const char *key, int a, int b) {
+    json_t *p = json_object_get(o, key);
+    return json_number_value(json_array_get(p, 0)) == a && json_number_value(json_array_get(p, 1)) == b;
+}
+
+static HdGroup *load(HdManifest *root, HdSource *s, int palette) {
+    json_t *r = json_object_get(root->by_art, s->path), *f;
+    if (!r || strcmp(json_string_value(json_object_get(r,"source_sha256")), s->sha) || num(r,"scale") != 2
+        || num(r,"rotations") != s->rot || num(r,"frames_per_rotation") != s->count
+        || num(r,"fps") != s->fps || num(r,"action_frame") != s->action) return NULL;
+    int n = s->rot * s->count, done = 0;
+    size_t i, charge = sizeof(HdGroup) + n * sizeof(HdImage);
+    HdGroup *g = fits(charge) ? calloc(1, charge) : NULL;
+    if (!g) return NULL;
+    g->rot = s->rot; g->count = s->count; g->refs = 1; g->charge = charge; cfg.used += charge;
+    json_array_foreach(json_object_get(r,"frames"), i, f) {
+        if (num(f,"palette") != palette) continue;
+        int k = num(f,"rotation") * s->count + num(f,"frame"); /* envelope already range-checked */
+        HdImage *out = &g->images[k];
+        HdGeometry a = s->geometry[k];
+        if (out->rgba || !pair(f,"logical_size",a.w,a.h) || !pair(f,"anchor",a.x,a.y) || !pair(f,"offset",a.dx,a.dy)
+            || a.w < 1 || a.h < 1 || a.w > cfg.axis/2 || a.h > cfg.axis/2) goto miss;
+        out->w = 2*a.w; out->h = 2*a.h;
+        size_t bytes = (size_t)out->w * out->h * 4;
+        if (bytes > 64*MIB || !fits(bytes) || !(out->rgba = calloc(1, bytes))) goto miss;
+        g->charge += bytes; cfg.used += bytes;
+        if (!image_ok(root, f, out)) goto miss;
+        ++done;
+    }
+    if (done == n) return g;
+miss:
+    hd_group_release(g);
+    return NULL;
+}
+
+HdGroup *hd_group_pin(HdSource *s, int p) {
+    if (!s || p < 0 || p >= 4) return NULL;
+    if (!(s->tried & (1 << p))) {
+        s->tried |= 1 << p;
+        for (size_t i = 0; i < cfg.count && !s->groups[p]; ++i) s->groups[p] = load(&cfg.roots[i], s, p);
+        if (!s->groups[p]) fprintf(stderr, "HD: no complete sequence for %s palette %d\n", s->path, p);
+    }
+    if (s->groups[p]) ++s->groups[p]->refs;
+    return s->groups[p];
+}
+
+const HdImage *hd_group_frame(const HdGroup *g, int d, int f) {
+    return g && d >= 0 && d < g->rot && f >= 0 && f < g->count ? &g->images[d*g->count+f] : NULL;
+}
