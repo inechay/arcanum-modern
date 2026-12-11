@@ -6,14 +6,12 @@ typedef struct HdSource HdSource;
 typedef struct { int w, h; unsigned char *rgba; } HdImage;
 typedef struct HdGroup HdGroup;
 
-/* TIG main thread only. Call at a safe generation boundary (also for changed sources).
-   Roots are borrowed until reconfiguration. Old action pins remain valid. */
+/* Main-thread generation boundary (also on source changes). Roots borrowed until reconfigure; pins survive. */
 void hd_groups_configure(HdManifest *roots, size_t count, size_t resident, size_t staging, int renderer_axis);
 bool hd_groups_enabled(void);
 HdSource *hd_source_prepare(const char *winner, const HdStamp stamp);
 void hd_source_release(HdSource *source);
-/* Cold, before paint. Pin this handle (including NULL = original) for the action.
-   Pass the requested ordinary palette, or -1 for custom/unknown. Never call per blit. */
+/* Before paint only: pin the result (NULL = original) for the action. Pass -1 for custom/unknown palettes. */
 HdGroup *tig_art_hd_begin(tig_art_id_t id, int palette);
 HdGroup *hd_group_pin(HdSource *source, int effective_palette);
 const HdImage *hd_group_frame(const HdGroup *group, int rotation, int frame);

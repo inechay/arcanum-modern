@@ -143,8 +143,8 @@ typedef struct TigArtHeader {
     /* 0044 */ int data_size[MAX_ROTATIONS];
     /* 0064 */ uint8_t* pixels_tbl[MAX_ROTATIONS];
 #ifdef ARC_HD_SLICE
-    uint64_t hd_stamp[6];
-    struct HdSource *hd;
+    HdStamp hd_stamp;
+    HdSource *hd;
     bool hd_tried;
 #endif
 } TigArtHeader;
@@ -5328,12 +5328,16 @@ int sub_51AA90(tig_art_id_t art_id)
         if (!tig_art_cache_entry_load(art_id, path, cache_entry_index)) {
             tig_debug_printf("ART LOAD FAILURE!!! Trying to load %s\n", path);
 
-            if (
 #ifdef ARC_HD_SLICE
-                !(hd_groups_enabled() && tig_art_cache_find("art\\badart.art", &cache_entry_index)
-                    && tig_art_type(tig_art_cache_entries[cache_entry_index].art_id) == tig_art_type(art_id)) &&
+            /* Equal fallback paths can have different lighting. Find this exact request. */
+            if (hd_groups_enabled() && tig_art_cache_find("art\\badart.art", &cache_entry_index)) {
+                TigArtCacheEntry *e = &tig_art_cache_entries[cache_entry_index];
+                while (e > tig_art_cache_entries && !strcmp(e[-1].path, e->path)) --e;
+                for (; e < tig_art_cache_entries + tig_art_cache_entries_length && !strcmp(e->path, "art\\badart.art"); ++e)
+                    if (e->art_id == art_id) { e->time = tig_ping_timestamp; return (int)(e - tig_art_cache_entries); }
+            }
 #endif
-                !tig_art_cache_entry_load(art_id, "art\\badart.art", cache_entry_index)) {
+            if (!tig_art_cache_entry_load(art_id, "art\\badart.art", cache_entry_index)) {
                 tig_debug_printf("ART LOAD FAILURE!!! Trying to load badart.art\n");
                 return -1;
             }

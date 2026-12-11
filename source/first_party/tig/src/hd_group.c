@@ -5,11 +5,7 @@
 #include <string.h>
 
 #define MIB ((size_t)1024 * 1024)
-static struct {
-    HdManifest *roots;
-    size_t count, limit, stage, used;
-    int axis;
-} cfg;
+static struct { HdManifest *roots; size_t count, limit, stage, used; int axis; } cfg;
 
 struct HdGroup { size_t refs, charge; int rot, count; HdImage images[]; };
 typedef struct { int32_t w, h, encoded, x, y, dx, dy; } HdGeometry;
@@ -20,11 +16,9 @@ struct HdSource {
     HdGeometry geometry[];
 };
 
-void hd_groups_configure(HdManifest *roots, size_t count, size_t resident, size_t staging, int axis)
-{
+void hd_groups_configure(HdManifest *roots, size_t count, size_t resident, size_t staging, int axis) {
     tig_art_flush(); /* only the normal ART cache; action pins are independent */
-    cfg.roots = roots;
-    cfg.count = roots && count <= 64 ? count : 0; /* bounded priority walk, never truncate silently */
+    cfg.roots = roots; cfg.count = roots && count <= 64 ? count : 0; /* bounded, never truncate */
     cfg.limit = SDL_min(resident, 256 * MIB);
     cfg.stage = SDL_min(staging, 128 * MIB);
     cfg.axis = SDL_clamp(axis, 0, 16384);
@@ -33,15 +27,12 @@ void hd_groups_configure(HdManifest *roots, size_t count, size_t resident, size_
 bool hd_groups_enabled(void) { return cfg.count != 0; }
 static bool fits(size_t bytes) { return cfg.used <= cfg.limit && bytes <= cfg.limit - cfg.used; }
 
-static void hash(char out[65], const void *ptr, size_t n)
-{
-    uint8_t bytes[32];
-    rw_sha256(ptr,n,bytes);
+static void hash(char out[65], const void *ptr, size_t n) {
+    uint8_t bytes[32]; rw_sha256(ptr,n,bytes);
     for (size_t i=0; i<32; ++i) snprintf(out+2*i, 3, "%02x", bytes[i]);
 }
 
-HdSource *hd_source_prepare(const char *winner, const HdStamp stamp)
-{
+HdSource *hd_source_prepare(const char *winner, const HdStamp stamp) {
     char path[TIG_MAX_PATH];
     if (SDL_strlcpy(path, winner, sizeof(path)) >= sizeof(path)) return NULL;
     for (char *p = path; *p; ++p) *p = *p == '\\' ? '/' : (char)SDL_tolower((unsigned char)*p);
@@ -71,16 +62,14 @@ done:
     return s;
 }
 
-void hd_group_release(HdGroup *g)
-{
+void hd_group_release(HdGroup *g) {
     if (!g || --g->refs) return;
     for (int i = 0; i < g->rot * g->count; ++i) free(g->images[i].rgba);
     cfg.used -= g->charge;
     free(g);
 }
 
-void hd_source_release(HdSource *s)
-{
+void hd_source_release(HdSource *s) {
     if (!s) return;
     for (int i = 0; i < 4; ++i) hd_group_release(s->groups[i]);
     cfg.used -= sizeof(*s) + s->rot * s->count * sizeof(HdGeometry);
@@ -102,8 +91,7 @@ static void *png_alloc(png_structp png, size_t n) {
 static void png_drop(png_structp png, void *p) { (void)png; free(p); }
 static void png_bad(png_structp png, png_const_charp msg) { (void)msg; png_longjmp(png, 1); }
 
-static bool decode(HdImage *image, const unsigned char *bytes, size_t n)
-{
+static bool decode(HdImage *image, const unsigned char *bytes, size_t n) {
     Reader r = {bytes, n, cfg.stage - n};
     png_structp png = png_create_read_struct_2(PNG_LIBPNG_VER_STRING, NULL, png_bad, png_bad, &r, png_alloc, png_drop);
     png_infop info = png ? png_create_info_struct(png) : NULL;
@@ -126,18 +114,15 @@ end:
     return ok;
 }
 
-static bool image_ok(HdManifest *root, json_t *f, HdImage *out)
-{
+static bool image_ok(HdManifest *root, json_t *f, HdImage *out) {
     FILE *fp = hd_manifest_open_image(root, json_string_value(json_object_get(f, "image")));
     if (!fp) return false;
     long n = fseek(fp, 0, SEEK_END) ? -1 : ftell(fp);
     unsigned char *bytes = n > 0 && (size_t)n < cfg.stage && !fseek(fp, 0, SEEK_SET) ? malloc(n) : NULL;
     char digest[65];
     bool ok = bytes && fread(bytes, 1, n, fp) == (size_t)n && fgetc(fp) == EOF && !ferror(fp);
-    if (ok) {
-        hash(digest, bytes, n);
-        ok = !strcmp(digest, json_string_value(json_object_get(f, "image_sha256"))) && decode(out, bytes, n);
-    }
+    if (ok) hash(digest, bytes, n);
+    ok = ok && !strcmp(digest, json_string_value(json_object_get(f, "image_sha256"))) && decode(out, bytes, n);
     free(bytes); fclose(fp);
     return ok;
 }
@@ -148,8 +133,7 @@ static bool pair(json_t *o, const char *key, int a, int b) {
     return json_number_value(json_array_get(p, 0)) == a && json_number_value(json_array_get(p, 1)) == b;
 }
 
-static HdGroup *load(HdManifest *root, HdSource *s, int palette)
-{
+static HdGroup *load(HdManifest *root, HdSource *s, int palette) {
     json_t *r = json_object_get(root->by_art, s->path), *f;
     if (!r || strcmp(json_string_value(json_object_get(r,"source_sha256")), s->sha) || num(r,"scale") != 2
         || num(r,"rotations") != s->rot || num(r,"frames_per_rotation") != s->count
@@ -179,8 +163,7 @@ miss:
     return NULL;
 }
 
-HdGroup *hd_group_pin(HdSource *s, int p)
-{
+HdGroup *hd_group_pin(HdSource *s, int p) {
     if (!s || p < 0 || p >= 4) return NULL;
     if (!(s->tried & (1 << p))) {
         s->tried |= 1 << p;

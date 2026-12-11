@@ -4,10 +4,13 @@ static unsigned hashes;
 void __real_rw_sha256(const void *, size_t, uint8_t *);
 void __wrap_rw_sha256(const void *p,size_t n,uint8_t *d) { ++hashes; __real_rw_sha256(p,n,d); }
 static int resolve(tig_art_id_t id, char *path, size_t n) {
-    (void)id; SDL_strlcpy(path, "ART\\unit.art", n); return TIG_OK;
+    SDL_strlcpy(path, tig_art_type(id)==TIG_ART_TYPE_ITEM ? "ART\\missing.art" : "ART\\unit.art", n); return TIG_OK;
 }
-int main(int argc, char **argv)
-{
+static bool tint(tig_art_id_t id, TigPaletteModifyInfo *m) {
+    *m = (TigPaletteModifyInfo){.flags = TIG_PALETTE_MODIFY_TINT};
+    return tig_art_type(id) == TIG_ART_TYPE_ITEM && tig_art_item_id_disposition_get(id) == TIG_ART_ITEM_DISPOSITION_GROUND;
+}
+int main(int argc, char **argv) {
     if (argc != 6) return 1;
     TigInitInfo init = {.bpp = 32, .art_file_path_resolver = resolve};
     tig_memory_init(&init); tig_color_init(&init); tig_palette_init(&init); tig_art_init(&init);
@@ -16,6 +19,20 @@ int main(int argc, char **argv)
     const char *roots[] = {"first", "second"};
     HdManifest packs[2];
     size_t n = hd_manifests_load(packs, roots, 2);
+    if (SDL_GetPathInfo("art/badart.art",NULL)) {
+        tig_color_set_rgba_settings(0xff0000,0xff00,0xff,0xff000000);
+        sub_5022B0(tint);
+        for (int pass=0; pass<4; ++pass) { /* both orders with roots off and on */
+            hd_groups_configure(packs, pass<2 ? 0 : n, 1000000, 1000000, 1024);
+            for (int i=0; i<3; ++i) {
+                TigArtAnimData d;
+                int inventory=(pass+i)%2;
+                tig_art_id_t id=tig_art_item_id_disposition_set(TIG_ART_TYPE_ITEM<<28,inventory);
+                if (tig_art_anim_data(id,&d) || d.palette1->colors[2] != (inventory ? 0xffcc8844 : 0xff000000)) return 7;
+                if (i==2 && !inventory && tig_art_hd_begin(id,0)) return 8;
+            }
+        }
+    }
     hd_groups_configure(packs, n, strtoul(argv[2], NULL, 10), strtoul(argv[3], NULL, 10), atoi(argv[4]));
     tig_art_id_t actor = (unsigned)TIG_ART_TYPE_CRITTER << 28;
     TigRect pixel = {0,0,1,1};

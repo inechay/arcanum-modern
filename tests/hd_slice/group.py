@@ -11,7 +11,7 @@ probe = str(Path(sys.argv[1]).resolve())
 def art(rot):
     header = [rot == 1, 12, 8, 1, 1, 0, 0, -1, 3] + [0]*8 + [6]*8 + [0]*8
     geo = b"".join(struct.pack("<7i",2,1,2,-d,f,-f,-d) for d in range(rot) for f in range(3))
-    return struct.pack("<33i", *header) + bytes(2048) + geo + bytes([2,3])*3*rot
+    return struct.pack("<33i", *header) + b"\x44\x88\xcc\0"*512 + geo + bytes([2,3])*3*rot
 
 def png(color, w=4, tag=b"sRGB", depth=8):
     def chunk(t, b):
