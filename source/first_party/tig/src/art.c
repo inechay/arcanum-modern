@@ -1,4 +1,7 @@
 #include "tig/art.h"
+#ifdef ARC_HD_SLICE
+#include "hd_group.h"
+#endif
 
 #include <limits.h>
 #include <stdio.h>
@@ -139,6 +142,11 @@ typedef struct TigArtHeader {
     /* 0024 */ TigArtFileFrameData* frames_tbl[MAX_ROTATIONS];
     /* 0044 */ int data_size[MAX_ROTATIONS];
     /* 0064 */ uint8_t* pixels_tbl[MAX_ROTATIONS];
+#ifdef ARC_HD_SLICE
+    uint64_t hd_stamp[6];
+    struct HdSource *hd;
+    bool hd_tried;
+#endif
 } TigArtHeader;
 
 #define TIG_ART_CACHE_ENTRY_MODIFIED 0x02
@@ -5320,7 +5328,12 @@ int sub_51AA90(tig_art_id_t art_id)
         if (!tig_art_cache_entry_load(art_id, path, cache_entry_index)) {
             tig_debug_printf("ART LOAD FAILURE!!! Trying to load %s\n", path);
 
-            if (!tig_art_cache_entry_load(art_id, "art\\badart.art", cache_entry_index)) {
+            if (
+#ifdef ARC_HD_SLICE
+                !(hd_groups_enabled() && tig_art_cache_find("art\\badart.art", &cache_entry_index)
+                    && tig_art_type(tig_art_cache_entries[cache_entry_index].art_id) == tig_art_type(art_id)) &&
+#endif
+                !tig_art_cache_entry_load(art_id, "art\\badart.art", cache_entry_index)) {
                 tig_debug_printf("ART LOAD FAILURE!!! Trying to load badart.art\n");
                 return -1;
             }
@@ -5630,6 +5643,24 @@ bool tig_art_cache_entry_load(tig_art_id_t art_id, const char* path, int cache_e
     return true;
 }
 
+#ifdef ARC_HD_SLICE
+HdGroup *tig_art_hd_begin(tig_art_id_t id, int palette)
+{
+    if (!hd_groups_enabled() || palette < 0 || palette >= MAX_PALETTES) return NULL;
+    int i = sub_51AA90(id);
+    if (i < 0) return NULL;
+    TigArtHeader *hdr = &tig_art_cache_entries[i].hdr;
+    if (!hdr->palette_tbl[palette]) palette = 0;
+    TigPalette *effective = tig_art_cache_entries[i].palette_tbl[palette];
+    if (!effective || !hdr->palette_tbl[palette] || memcmp(effective, hdr->palette_tbl[palette], sizeof(*effective))) return NULL;
+    if (!hdr->hd_tried) {
+        hdr->hd_tried = true;
+        hdr->hd = hd_source_prepare(tig_art_cache_entries[i].path, hdr->hd_stamp);
+    }
+    return hd_group_pin(hdr->hd, palette);
+}
+#endif
+
 // 0x51B490
 void tig_art_cache_entry_unload(int cache_entry_index)
 {
@@ -5643,6 +5674,9 @@ void tig_art_cache_entry_unload(int cache_entry_index)
 
     cache_entry = &(tig_art_cache_entries[cache_entry_index]);
 
+#ifdef ARC_HD_SLICE
+    hd_source_release(cache_entry->hdr.hd);
+#endif
     tig_art_available_system_memory += cache_entry->system_memory_usage;
     tig_art_available_video_memory += cache_entry->video_memory_usage;
 
@@ -5759,6 +5793,9 @@ int sub_51B710(tig_art_id_t art_id, const char* filename, TigArtHeader* hdr, Tig
         return TIG_ERR_GENERIC;
     }
 
+#ifdef ARC_HD_SLICE
+    if (hd_groups_enabled()) hd_file_stamp(stream, hdr->hd_stamp);
+#endif
     if (!art_read_header(hdr, stream)) {
         tig_file_fclose(stream);
         return TIG_ERR_GENERIC;
