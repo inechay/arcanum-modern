@@ -347,6 +347,11 @@ cmd_rollback() {
     mv "$ARD_TEST_ROOT/deploy-history.tmp" "$ARD_TEST_ROOT/deploy-history.tsv"
     say "rolled back $id; test install restored and verified"
     assert_game_untouched "$before"
+    local br ev
+    br=$(awk -F'\t' -v id="$id" '$1==id{print $3}' "$ARD_TEST_ROOT/deploy-history.tsv")
+    ev="$ARD_STATE/evidence/${br//\//_}"; mkdir -p "$ev"
+    printf 'rollback %s at %s: %s files restored (sha256 verified), %s new files removed, player game copy unchanged\n' \
+        "$id" "$(date -Is)" "$(wc -l < "$snap/before.sha256")" "$(wc -l < "$snap/new-files.txt")" | tee "$ev/$STAMP-rollback.log"
 }
 
 # Headless start of the deployed engine on real game data; passes on the built-in UI self-test.
@@ -393,6 +398,7 @@ Do not modify files. Follow AGENTS.md. Inspect the change with 'git diff $base..
 'git log $base..HEAD', reading surrounding code as needed. Review only that change for
 correctness, regressions, safety and scope.
 Build, test, package, deploy and smoke logs for this branch are in $ev (read them; do not rerun heavy jobs).
+Do not contact Marvin, GitHub or other services; Claude Code attaches results to the card.
 Report each finding with severity (blocker/major/minor/nit), file:line, reproduction or reasoning, and a
 recommended change. End with a verdict line: 'VERDICT: approve' or 'VERDICT: changes requested'."
     say "codex review (read-only sandbox) -> $out"
