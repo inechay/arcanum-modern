@@ -1,0 +1,7 @@
+# Classic oracle (PLAN-001 #01)
+
+After configuring the Linux engine build, run `cmake --build build/linux-x64 --target check-classic-ref`, then `python3 tests/hd_slice/classic_ref.py build/linux-x64/check-classic-ref`. This offline test uses the engine's pinned SDL software renderer, not a game installation.
+
+The runner compiles the checked-out Classic world-dispatch, art dispatch and indexed CPU blit, hit-mask and screen-to-object picker, animation-step, window-composition and flip functions. Only the scene inputs, in-memory actor and two generated tiles, object fields, clock and pointer are synthetic. W is the logical world; D0 is the actual padded XRGB upload after the second window; F is the 2× renderer readback immediately before present, after the fade and cursor. Only RGB is saved. P records the handle returned by the real picker, including empty and roof-covered screen points; E records a fixed update index, resulting frame, action flags and whether the action continues. A records each rising action marker, its tick, target and bit ID.
+
+The checked-in transcript comes from unmodified engine functions at fork commit `f6caaf727b6016905e36f5c076b61574b503a1a5`. For an audit, redirect the executable's stdout to a **new temporary file** and diff it; never automatically bless output from candidate code. Independent hand-computed samples guard the golden itself. Tiny geometry and a synthetic object table are not a full scene replay, hardware/compositor capture, or Deck sign-off.

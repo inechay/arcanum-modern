@@ -433,6 +433,21 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ffmpeg_outputs} "$<TARGET_FILE_DIR:check-text-size>" VERBATIM)
 endif()
 
+# Asset-free test executable; no change to default build or game linkage.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(oracle "${CMAKE_CURRENT_SOURCE_DIR}/../tests/hd_slice")
+    set(oracle_inc "${CMAKE_CURRENT_BINARY_DIR}/classic_types.inc" "${CMAKE_CURRENT_BINARY_DIR}/classic_steps.inc")
+    add_custom_command(OUTPUT ${oracle_inc}
+        COMMAND python3 "${oracle}/classic_ref.py" --generate "${CMAKE_CURRENT_BINARY_DIR}"
+        DEPENDS "${oracle}/classic_ref.py" src/game/anim.c src/game/gamelib.c src/game/object.c
+            first_party/tig/src/art.c first_party/tig/src/video.c first_party/tig/src/window.c
+        VERBATIM)
+    add_executable(check-classic-ref EXCLUDE_FROM_ALL "${oracle}/classic_ref.c" ${oracle_inc})
+    target_include_directories(check-classic-ref PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
+        src first_party/tig/src first_party/tig/include)
+    target_link_libraries(check-classic-ref PRIVATE SDL3::SDL3 m)
+endif()
+
 add_executable(check-gamepad EXCLUDE_FROM_ALL "../tests/test_gamepad.c" "src/ui/modern_gamepad.c")
 add_executable(check-save-directory EXCLUDE_FROM_ALL "../tests/test_save_directory.c" "src/game/modern_save_directory.c")
 target_include_directories(check-save-directory PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
