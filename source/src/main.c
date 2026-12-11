@@ -9,6 +9,7 @@
 #include <unistd.h>
 #endif
 
+#include <tig/bench_trace.h>
 #include <tig/tig.h>
 #include "ui/modern_graphics.h"
 
@@ -399,6 +400,7 @@ int main(int argc, char** argv)
     tig_debug_printf("%s\n", msg);
 
     main_loop();
+    bench_leave_loop();
 
     modern_ui_exit();
     gameuilib_mod_unload();
@@ -452,6 +454,7 @@ void main_loop(void)
     intgame_draw_bar(INTGAME_BAR_FATIGUE);
 
     while (1) {
+        bench_loop();
         if (enable_profiler) {
             intgame_message_window_display_str(-1, "Enabling profiler...\n");
             enable_profiler = false;

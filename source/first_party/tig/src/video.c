@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include "tig/art.h"
+#include "tig/bench_trace.h"
 #include "tig/color.h"
 #include "tig/core.h"
 #include "tig/debug.h"
@@ -111,6 +112,7 @@ int tig_video_init(TigInitInfo* init_info)
     dword_6103A4 = 0;
 
     tig_video_initialized = true;
+    bench_start(init_info->width, init_info->height, init_info->flags);
 
     return TIG_OK;
 }
@@ -118,6 +120,7 @@ int tig_video_init(TigInitInfo* init_info)
 // 0x51F3F0
 void tig_video_exit(void)
 {
+    bench_stop();
     tig_video_window_destroy();
     tig_video_initialized = false;
 }
@@ -294,7 +297,7 @@ int tig_video_flip(void)
 
     if (cursor_overlay != NULL) cursor_overlay(tig_video_state.renderer);
 
-    SDL_RenderPresent(tig_video_state.renderer);
+    bench_present(BENCH_PATH_TIG, SDL_RenderPresent(tig_video_state.renderer));
 
     return TIG_OK;
 }

@@ -446,6 +446,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_include_directories(check-classic-ref PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
         src first_party/tig/src first_party/tig/include)
     target_link_libraries(check-classic-ref PRIVATE SDL3::SDL3 m)
+    if(ARC_BENCH)
+        target_link_libraries(check-classic-ref PRIVATE tig)
+        add_executable(check-bench-trace EXCLUDE_FROM_ALL "${oracle}/bench_trace_test.c")
+        target_include_directories(check-bench-trace PRIVATE first_party/tig/include first_party/tig/src)
+        target_link_libraries(check-bench-trace PRIVATE SDL3::SDL3)
+    endif()
 endif()
 
 add_executable(check-gamepad EXCLUDE_FROM_ALL "../tests/test_gamepad.c" "src/ui/modern_gamepad.c")
