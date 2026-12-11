@@ -2,8 +2,8 @@
 #undef NDEBUG
 #include <assert.h>
 #include <SDL3/SDL.h>
-#include <stdint.h>
-static uint64_t ticks;
+#include <stdatomic.h>
+static _Atomic uint64_t ticks;
 #define SDL_GetTicksNS() ticks
 #define ARC_BENCH
 #define ARC_BENCH_BUILD "test"
@@ -67,22 +67,41 @@ int main(void)
     assert(strstr(csv,"valid=0 drops=00000000000000000001 failed_presents=00000000000000000001"));
     assert(strstr(csv,",0,1,1,0\n# end\n"));
 
-    // Deterministic lack of a consumer, then slot reuse and byte/time limits.
+    for (int mode=0; mode<3; ++mode) {
+        const char* path = mode==0 ? "timed.csv" : mode==1 ? "idle.csv" : "bad-timed.csv";
+        ticks = 1; start(path);
+        bench_loop(); bench_present(BENCH_PATH_TIG, mode != 2);
+        ticks = 1 + WINDOW_NS;
+        if (mode != 1) { bench_loop(); bench_present(BENCH_PATH_TIG, false); }
+        for (int i=0; i<2000 && SDL_GetThreadState(s.writer)!=SDL_THREAD_COMPLETE; ++i) SDL_Delay(1);
+        assert(SDL_GetThreadState(s.writer)==SDL_THREAD_COMPLETE); // no stop/exit needed
+        bench_loop(); bench_present(BENCH_PATH_TIG, false);
+        contents(path, csv, sizeof(csv));
+        if (mode==2) {
+            assert(strstr(csv,"valid=0 drops=00000000000000000000 failed_presents=00000000000000000001"));
+            assert(strstr(csv,"success\n1,1,0,0,-1\n1,1,1,1,0\n# end\n"));
+        } else {
+            assert(strstr(csv,"valid=1 drops=00000000000000000000 failed_presents=00000000000000000000"));
+            assert(strstr(csv,"success\n1,1,0,0,-1\n1,1,1,1,1\n# end\n"));
+        }
+        bench_stop();
+    }
+
+    // Deterministic lack of a consumer, then slot reuse and row budget.
+    ticks = 0;
     memset(&s, 0, sizeof(s));
     s.file = tmpfile();
     assert(s.file);
-    for (int i=0; i<=SLOTS; ++i) record(BENCH_PATH_TIG, i+1, 1);
+    for (int i=0; i<=SLOTS; ++i) record(BENCH_PATH_TIG, 1);
     assert(s.drops == 1 && slot(0)->present == 1);
     drain();
-    record(BENCH_PATH_TIG, 99, 1);
-    assert(slot(0)->present == 99);
-    ticks = UINT64_C(1800000000000);
-    record(BENCH_PATH_TIG, 100, 1);
+    record(BENCH_PATH_TIG, 1);
+    assert(slot(0)->present == SLOTS+2);
     SDL_SetAtomicInt(&s.published, MAX_ROWS);
     SDL_SetAtomicInt(&s.consumed, MAX_ROWS);
     ticks = 1;
-    record(BENCH_PATH_TIG, 101, 1);
-    assert(s.drops == 3 && SDL_GetAtomicInt(&s.published) == MAX_ROWS);
+    record(BENCH_PATH_TIG, 1);
+    assert(s.drops == 2 && SDL_GetAtomicInt(&s.published) == MAX_ROWS);
     assert(fclose(s.file) == 0);
     s.file = fopen("/dev/full", "w");
     assert(s.file && setvbuf(s.file, NULL, _IONBF, 0) == 0);
