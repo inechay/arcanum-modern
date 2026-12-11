@@ -1,3 +1,5 @@
+#include <tig/bench_trace.h>
+
 static bool prepare_maps(const char* executable, bool manual)
 {
     if (!enabled || (!manual && skip_map_generation)) return true;
@@ -79,7 +81,7 @@ static bool prepare_maps(const char* executable, bool manual)
         button_label(0, manual ? tr("Retour aux options", "Back to options") : tr("Jouer maintenant", "Play now"), button, true, GOLD);
         fill(never, (SDL_Color){54,38,21,255}); outline(never, GOLD);
         button_label(0, tr("Passer et ne plus demander", "Skip and don’t ask again"), never, true, GOLD);
-        SDL_RenderPresent(renderer);
+        BENCH_PRESENT(BENCH_PATH_MAP, SDL_RenderPresent(renderer));
         SDL_Delay(33);
     }
     if (running) {SDL_KillProcess(process, true); SDL_WaitProcess(process, true, &exit_code);}

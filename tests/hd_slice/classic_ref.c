@@ -46,7 +46,7 @@ void tig_video_display_fps(void) {} /* fixed fixture clock, FPS overlay disabled
 static TigVideoBuffer world, panel;
 static TigArtFrameData meta;
 static void (*slide_overlay)(SDL_Renderer*), (*native_overlay)(SDL_Renderer*), (*cursor_overlay)(SDL_Renderer*);
-static bool pixel_fault, pick_fault, object_editor;
+static bool pixel_fault, pick_fault, object_editor, work_test;
 static ViewOptions object_view_options={.type=VIEW_TYPE_ISOMETRIC};
 static bool object_type_visibility[OBJ_TYPE_COUNT]={[OBJ_TYPE_WALL]=true,[OBJ_TYPE_NPC]=true};
 static unsigned dword_5E2F88=OF_DESTROYED|OF_OFF;
@@ -74,11 +74,13 @@ static void rgb(const char* tag, SDL_Surface* s) {
 }
 static bool upload(SDL_Texture* texture, const SDL_Rect* rect, const void* pixels, int pitch) {
     CHECK(!rect);
+    if (work_test) return SDL_UpdateTexture(texture, rect, pixels, pitch);
     SDL_Surface* base=SDL_CreateSurfaceFrom(WIDTH,HEIGHT,SDL_PIXELFORMAT_XRGB8888,(void*)pixels,pitch);
     CHECK(base); rgb("D0",base); SDL_DestroySurface(base);
     return SDL_UpdateTexture(texture,rect,pixels,pitch);
 }
 static bool present(SDL_Renderer* renderer) {
+    if (work_test) return SDL_RenderPresent(renderer);
     SDL_Surface* s=SDL_RenderReadPixels(renderer,NULL); CHECK(s);
     rgb("F",s); SDL_DestroySurface(s); return SDL_RenderPresent(renderer);
 }
@@ -112,6 +114,7 @@ void light_draw(GameDrawInfo* d) { (void)d; }
 #undef SDL_UpdateTexture
 
 int main(int argc, char** argv) {
+    work_test=argc==2 && !strcmp(argv[1],"work");
     pixel_fault=argc==2 && !strcmp(argv[1],"pixel"); pick_fault=argc==2 && !strcmp(argv[1],"pick");
     static uint32_t padded[HEIGHT][WIDTH+2];
     static uint8_t mask[]={0,2,3,1,3,0}, *pixels[]={mask,mask,mask};
@@ -148,6 +151,22 @@ int main(int argc, char** argv) {
     cursor_overlay=cursor;
     GameDrawInfo draw={0}; gamelib_draw_game(&draw); rgb("W",world.surface);
     CHECK(tig_window_display()==TIG_OK);
+    if (work_test) {
+        SDL_Surface* saved = tig_video_state.surface;
+        SDL_Texture* texture = tig_video_state.texture;
+        CHECK(tig_window_display()==TIG_OK); // clean, still a full padded upload
+        for (int scale=1; scale<=2; ++scale) {
+            tig_video_state.surface = SDL_CreateSurface(1720*scale,720*scale,SDL_PIXELFORMAT_XRGB8888);
+            tig_video_state.texture = SDL_CreateTexture(r,SDL_PIXELFORMAT_XRGB8888,SDL_TEXTUREACCESS_STREAMING,1720*scale,720*scale);
+            CHECK(tig_video_state.surface && tig_video_state.texture);
+            CHECK(tig_window_display()==TIG_OK);
+            SDL_DestroyTexture(tig_video_state.texture);
+            tig_video_state.texture = NULL;
+            if (scale==2) CHECK(tig_window_display()==TIG_OK); // real SDL failure, legacy return unchanged
+            SDL_DestroySurface(tig_video_state.surface);
+        }
+        tig_video_state.surface = saved; tig_video_state.texture = texture;
+    }
     bench_leave_loop(); bench_stop();
     ObjectNode actor={ACTOR,NULL},wall={WALL,&actor}; sector.objects.heads[0]=&wall;
     static const int points[][2]={{2,1},{2,2},{3,2},{5,0},{3,1}};

@@ -3,19 +3,39 @@
 
 #include <stdbool.h>
 
-// Main-thread probes. Zero loop ID means outside main_loop; zero present ID means loop entry.
-enum { BENCH_PATH_LOOP, BENCH_PATH_TIG };
+// Main-thread probes. Keep all rendering calls (including their result) in non-bench builds.
+enum { BENCH_PATH_LOOP, BENCH_PATH_TIG, BENCH_PATH_MAIN, BENCH_PATH_MAP, BENCH_PATH_MOVIE, BENCH_PATH_MOVIE_END };
+enum BenchWorld { BW_CLEAN, BW_LOCKED, BW_DRAWN };
+enum BenchStage { BS_OTHER, BS_UI, BS_SERVICES, BS_SIM, BS_AUTOSAVE, BS_CAMERA, BS_ISO, BS_MAIN,
+    BS_LATE, BS_WORLD, BS_WINDOW, BS_SCROLL, BS_MOVE, BS_UPLOAD, BS_FINAL, BS_PRESENT, BS_COUNT };
 #ifdef ARC_BENCH
 void bench_start(int width, int height, unsigned flags);
 void bench_loop(void);
 void bench_leave_loop(void);
-void bench_present(unsigned path, bool success);
 void bench_stop(void);
+enum BenchStage bench_stage(enum BenchStage stage);
+void bench_tick(unsigned engine_time);
+void bench_world(enum BenchWorld result);
+void bench_rect(bool window, int width, int height);
+void bench_upload(int width, int height, int pitch, unsigned format, bool ok);
+void bench_present_enter(void);
+bool bench_present(unsigned path, bool success);
+#define BENCH_BEGIN(name, stage) enum BenchStage name = bench_stage(stage)
+#define BENCH_END(name) ((void)bench_stage(name))
+#define BENCH_PRESENT(path, call) (bench_present_enter(), bench_present(path, (call)))
 #else
 #define bench_start(w, h, flags) ((void)0)
 #define bench_loop() ((void)0)
 #define bench_leave_loop() ((void)0)
-#define bench_present(path, result) ((void)(result))
 #define bench_stop() ((void)0)
+#define bench_stage(stage) ((void)0)
+#define bench_tick(tick) ((void)0)
+#define bench_world(result) ((void)0)
+#define bench_rect(win, w, h) ((void)0)
+#define bench_upload(w, h, p, f, ok) ((void)(ok))
+#define BENCH_BEGIN(name, stage) ((void)0)
+#define BENCH_END(name) ((void)0)
+#define BENCH_PRESENT(path, call) (call)
 #endif
+#define BENCH_DO(stage, call) do { BENCH_BEGIN(parent_stage, stage); call; BENCH_END(parent_stage); } while (0)
 #endif

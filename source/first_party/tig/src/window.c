@@ -1,3 +1,4 @@
+#include <tig/bench_trace.h>
 #include "tig/window.h"
 
 #include <ctype.h>
@@ -385,9 +386,11 @@ int tig_window_display(void)
         return TIG_ERR_NOT_INITIALIZED;
     }
 
+    BENCH_BEGIN(parent, BS_WINDOW);
     if (tig_window_dirty_rects != NULL) {
         rc = tig_mouse_get_state(&mouse_state);
         if (rc != TIG_OK) {
+            BENCH_END(parent);
             return rc;
         }
 
@@ -395,6 +398,7 @@ int tig_window_display(void)
         while (node != NULL) {
             tig_window_dirty_rects = node->next;
 
+            bench_rect(true, node->rect.width, node->rect.height);
             sub_51D050(&(node->rect), NULL, 0, 0, TIG_WINDOW_TOP);
             tig_rect_node_destroy(node);
 
@@ -407,6 +411,7 @@ int tig_window_display(void)
     }
 
     tig_video_display_fps();
+    BENCH_END(parent);
 
     tig_video_flip();
 
