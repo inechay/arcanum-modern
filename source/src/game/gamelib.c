@@ -2055,6 +2055,8 @@ bool gamelib_load_data(void)
     tig_file_mkdir("data");
     tig_file_repository_add("data");
     if (!modern_uap_load()) return false;
+    if (SDL_getenv("ARCANUM_LOCAL_PORTRAIT_PACK")
+        && !tig_file_repository_add("modern-ui/portrait-pack")) return false;
     modern_compat_load();
     modern_house_load();
     modern_tutorial_load();

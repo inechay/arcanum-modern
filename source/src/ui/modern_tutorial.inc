@@ -23,6 +23,8 @@ static tig_sound_handle_t tutorial_voice=TIG_SOUND_HANDLE_INVALID;
 static const char* tutorial_voice_id;
 static Uint64 tutorial_hello_started;
 static mes_file_handle_t tutorial_journal_fr=MES_FILE_HANDLE_INVALID, tutorial_journal_en=MES_FILE_HANDLE_INVALID;
+static mes_file_handle_t tutorial_journal_localized=MES_FILE_HANDLE_INVALID;
+static bool tutorial_dialog_localized;
 static bool tutorial_pack_loaded;
 
 static void tutorial_voice_stop(void)
@@ -39,6 +41,10 @@ static void tutorial_exit(void)
     tutorial_voice_stop();
     if(tutorial_journal_fr!=MES_FILE_HANDLE_INVALID){mes_unload(tutorial_journal_fr);tutorial_journal_fr=MES_FILE_HANDLE_INVALID;}
     if(tutorial_journal_en!=MES_FILE_HANDLE_INVALID){mes_unload(tutorial_journal_en);tutorial_journal_en=MES_FILE_HANDLE_INVALID;}
+    if(tutorial_journal_localized!=MES_FILE_HANDLE_INVALID){
+        mes_unload(tutorial_journal_localized);tutorial_journal_localized=MES_FILE_HANDLE_INVALID;
+    }
+    tutorial_dialog_localized=false;
 }
 
 void modern_tutorial_load(void)
@@ -52,6 +58,9 @@ void modern_tutorial_load(void)
         tutorial_journal_fr=MES_FILE_HANDLE_INVALID;
         return;
     }
+    if(tig_file_exists("tutorial/localized/journal.mes",NULL))
+        mes_load("tutorial/localized/journal.mes",&tutorial_journal_localized);
+    tutorial_dialog_localized=tig_file_exists("tutorial/localized/48874_guide.dlg",NULL);
     tutorial_pack_loaded=true;
 }
 
@@ -60,6 +69,7 @@ const char* modern_tutorial_dialog_path(const char* path)
     if(!tutorial_pack_loaded || !path)return NULL;
     if(SDL_strcasecmp(path,"dlg\\48874_guide.dlg")!=0
         && SDL_strcasecmp(path,"dlg/48874_guide.dlg")!=0)return NULL;
+    if (tutorial_dialog_localized) return "tutorial\\localized\\48874_guide.dlg";
     return tr("tutorial\\fr\\48874_guide.dlg","tutorial\\en\\48874_guide.dlg");
 }
 
@@ -68,6 +78,8 @@ static const char* tutorial_journal_lookup(int num)
     if(!tutorial_pack_loaded)return NULL;
     mes_file_handle_t handle=tr("fr","en")[0]=='f'?tutorial_journal_fr:tutorial_journal_en;
     MesFileEntry entry={.num=num};
+    if(tutorial_journal_localized!=MES_FILE_HANDLE_INVALID
+        && mes_search(tutorial_journal_localized,&entry))return entry.str;
     return handle!=MES_FILE_HANDLE_INVALID && mes_search(handle,&entry)?entry.str:NULL;
 }
 

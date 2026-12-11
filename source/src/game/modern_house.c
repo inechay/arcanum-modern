@@ -1,3 +1,4 @@
+#include "game/modern_uap.h"
 /* Additive estate content. Stable object GUIDs and ownership globals are save ABI.
  * Never replace a base SEC: its object ordering belongs to existing save DIFs. */
 #include "game/modern_house.h"
@@ -117,6 +118,9 @@ void modern_house_load(void)
     bool french = lang && !strcmp(lang,"fr");
     if (!lang) { f=fopen("modern-ui/uap-fr/active/ready","rb"); if(f){french=true;fclose(f);} }
     if (!tig_file_repository_add(french ? "ArcanumModern/house/fr" : "ArcanumModern/house/en")) return;
+    char locale_path[TIG_MAX_PATH];
+    if (modern_language_pack_directory(locale_path, "house")
+        && !tig_file_repository_add(locale_path)) return;
     mes_file_handle_t placement;
     if(mes_load("house/seller.mes",&placement)){
         MesFileEntry e={.num=0};int x,y,dx,dy,rotation;

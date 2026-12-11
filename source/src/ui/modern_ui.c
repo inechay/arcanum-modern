@@ -27,6 +27,7 @@
 #include "game/critter.h"
 #include "game/combat.h"
 #include "game/location.h"
+#include "game/name.h"
 #include "game/roof.h"
 #include "game/tile_block.h"
 #include "game/gsound.h"
@@ -77,7 +78,26 @@
 #include <tig/tig.h>
 
 #define GLYPH_FIRST 32
-#define GLYPH_COUNT 352
+#define LATIN_GLYPH_COUNT 352
+#define CYRILLIC_FIRST 0x0400
+#define CYRILLIC_COUNT 0xA0
+#define PUNCTUATION_FIRST 0x2010
+#define PUNCTUATION_COUNT 24
+#define PUNCTUATION_OFFSET (LATIN_GLYPH_COUNT + CYRILLIC_COUNT)
+#define NUMBER_SIGN_INDEX (PUNCTUATION_OFFSET + PUNCTUATION_COUNT)
+#define GLYPH_COUNT (NUMBER_SIGN_INDEX + 1)
+
+static int glyph_index(int codepoint)
+{
+    if (codepoint >= CYRILLIC_FIRST && codepoint < CYRILLIC_FIRST + CYRILLIC_COUNT)
+        return LATIN_GLYPH_COUNT + codepoint - CYRILLIC_FIRST;
+    if (codepoint >= GLYPH_FIRST && codepoint < GLYPH_FIRST + LATIN_GLYPH_COUNT)
+        return codepoint - GLYPH_FIRST;
+    if (codepoint >= PUNCTUATION_FIRST && codepoint < PUNCTUATION_FIRST + PUNCTUATION_COUNT)
+        return PUNCTUATION_OFFSET + codepoint - PUNCTUATION_FIRST;
+    if (codepoint == 0x2116) return NUMBER_SIGN_INDEX;
+    return '?' - GLYPH_FIRST;
+}
 #define FONT_COUNT 7
 #define BUTTON_FONT 5
 #define MENU_BUTTON_FONT 6
@@ -124,6 +144,7 @@ static unsigned char* book_font_data;
 static size_t book_font_size;
 static ArtTexture arts[512];
 static int art_count;
+static size_t art_png_bytes;
 static SDL_Texture *wood_texture, *paper_texture;
 static SDL_Texture* menu_background;
 static SDL_Texture* main_menu_texture;
@@ -227,8 +248,105 @@ static void capture_reviews(void);
 static void verify_text_layout(void);
 static bool capturing, captured;
 
-const char* modern_ui_translate(const char* fr,const char* en)
-{return strcmp(modern_intgame_text(0),"Niveau")==0?fr:en;}
+typedef struct UiTranslation {
+    const char* english;
+    const char* localized;
+} UiTranslation;
+
+static UiTranslation ui_translations[4096];
+static size_t ui_translation_count;
+static char* ui_translation_data;
+static bool ui_translation_loaded;
+
+static int ui_translation_compare(const void* lhs, const void* rhs)
+{
+    return SDL_strcmp(((const UiTranslation*)lhs)->english,
+        ((const UiTranslation*)rhs)->english);
+}
+
+/* Some translated labels are printf formats. Only accept the original
+ * conversion sequences, in order, and never permit a write conversion. */
+static bool ui_translation_format_matches(const char* english, const char* localized)
+{
+    while ((english = SDL_strchr(english, '%')) != NULL) {
+        localized = SDL_strchr(localized, '%');
+        if (!localized) return false;
+        size_t length = 1;
+        while (english[length] && SDL_strchr("-+ #0'123456789.*$hljztL", english[length])) length++;
+        if (english[length] && SDL_strchr("diuoxXfFeEgGaAcsp%", english[length])) length++;
+        else length = 1;
+        if (SDL_strncmp(english, localized, length) != 0) return false;
+        if (length == 1) {
+            size_t end = 1;
+            while (localized[end] && SDL_strchr("-+ #0'123456789.*$hljztL", localized[end])) end++;
+            if (localized[end] && SDL_strchr("diuoxXfFeEgGaAcspn%", localized[end])) return false;
+        }
+        english += length;
+        localized += length;
+    }
+    return SDL_strchr(localized, '%') == NULL;
+}
+
+static void ui_translation_load(void)
+{
+    ui_translation_loaded = true;
+    const char* locale = SDL_getenv("ARCANUM_UI_LANGUAGE");
+    if (!locale) return;
+    size_t length = SDL_strlen(locale);
+    if (length < 2 || length > 15) return;
+    for (size_t i = 0; i < length; i++) {
+        if ((locale[i] < 'a' || locale[i] > 'z') && locale[i] != '-') return;
+    }
+
+    char path[64];
+    SDL_snprintf(path, sizeof(path), "modern-ui/language-packs/%s/interface.tsv", locale);
+    SDL_PathInfo info;
+    if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE || info.size > 256 * 1024) return;
+
+    size_t size;
+    ui_translation_data = SDL_LoadFile(path, &size);
+    if (!ui_translation_data) return;
+    if (size > 256 * 1024) {
+        SDL_free(ui_translation_data);
+        ui_translation_data = NULL;
+        return;
+    }
+
+    char* next = ui_translation_data;
+    while (*next && ui_translation_count < SDL_arraysize(ui_translations)) {
+        char* line = next;
+        char* end = SDL_strchr(line, '\n');
+        if (end) {
+            *end = '\0';
+            next = end + 1;
+        } else {
+            end = line + SDL_strlen(line);
+            next = end;
+        }
+        if (end > line && end[-1] == '\r') end[-1] = '\0';
+        if (*line == '#' || *line == '\0') continue;
+        char* value = SDL_strchr(line, '\t');
+        if (!value || value == line) continue;
+        *value++ = '\0';
+        if (!*value || SDL_strchr(value, '\t') || !ui_translation_format_matches(line, value)) continue;
+
+        ui_translations[ui_translation_count++] = (UiTranslation){line, value};
+    }
+
+    SDL_qsort(ui_translations, ui_translation_count, sizeof(ui_translations[0]), ui_translation_compare);
+    tig_debug_printf("Arcanum Modern: loaded %d interface translations from %s\n",
+        (int)ui_translation_count, path);
+}
+
+const char* modern_ui_translate(const char* fr, const char* en)
+{
+    if (!ui_translation_loaded) ui_translation_load();
+    UiTranslation key = {en, NULL};
+    const UiTranslation* match = SDL_bsearch(&key, ui_translations, ui_translation_count,
+        sizeof(ui_translations[0]), ui_translation_compare);
+    if (match) return match->localized;
+    return strcmp(modern_intgame_text(0), "Niveau") == 0 ? fr : en;
+}
 
 static int codepoint(const char** text)
 {
@@ -242,36 +360,12 @@ static int codepoint(const char** text)
         p += 2;
     }
     *text = (const char*)p;
-    if (c == 0x2018 || c == 0x2019) c = '\'';
-    if (c == 0x201C || c == 0x201D) c = '"';
-    if (c == 0x2013 || c == 0x2014) c = '-';
-    if (c == 0x2026) c = '.';
-    if (c < GLYPH_FIRST || c >= GLYPH_FIRST + GLYPH_COUNT) c = '?';
+    if (glyph_index(c) == '?' - GLYPH_FIRST) c = '?';
     return c;
 }
 
-/* Game strings are Windows-1252; labels and search are UTF-8. */
+/* Game strings use the configured legacy code page; UI text is UTF-8. */
 #include "modern_encoding.h"
-
-static void from_game(const char* src, char* dst, size_t capacity)
-{
-    size_t n = 0;
-    if (!src || !capacity) return;
-    while (*src && n + 4 < capacity) {
-        unsigned c = (unsigned char)*src++;
-        if (c >= 128 && c < 160) c = cp1252[c - 128];
-        if (c < 128) dst[n++] = (char)c;
-        else if (c < 2048) {
-            dst[n++] = (char)(192 | (c >> 6));
-            dst[n++] = (char)(128 | (c & 63));
-        } else {
-            dst[n++] = (char)(224 | (c >> 12));
-            dst[n++] = (char)(128 | ((c >> 6) & 63));
-            dst[n++] = (char)(128 | (c & 63));
-        }
-    }
-    dst[n] = 0;
-}
 
 static SDL_Texture* rgba_texture(int w, int h, Uint32* pixels)
 {
@@ -331,8 +425,17 @@ static bool make_font(NativeFont* font, unsigned char* data, float size)
     if (!bitmap || !pixels) { free(bitmap); free(pixels); return false; }
     stbtt_pack_context pack;
     stbtt_PackBegin(&pack, bitmap, side, side, 0, 1, NULL);
-    bool ok = stbtt_PackFontRange(&pack, data, 0, size * density,
-        GLYPH_FIRST, GLYPH_COUNT, font->glyphs);
+    stbtt_pack_range ranges[] = {
+        { .font_size = size * density, .first_unicode_codepoint_in_range = GLYPH_FIRST,
+          .num_chars = LATIN_GLYPH_COUNT, .chardata_for_range = font->glyphs },
+        { .font_size = size * density, .first_unicode_codepoint_in_range = CYRILLIC_FIRST,
+          .num_chars = CYRILLIC_COUNT, .chardata_for_range = font->glyphs + LATIN_GLYPH_COUNT },
+        { .font_size = size * density, .first_unicode_codepoint_in_range = PUNCTUATION_FIRST,
+          .num_chars = PUNCTUATION_COUNT, .chardata_for_range = font->glyphs + PUNCTUATION_OFFSET },
+        { .font_size = size * density, .first_unicode_codepoint_in_range = 0x2116,
+          .num_chars = 1, .chardata_for_range = font->glyphs + NUMBER_SIGN_INDEX },
+    };
+    bool ok = stbtt_PackFontRanges(&pack, data, 0, ranges, SDL_arraysize(ranges));
     stbtt_PackEnd(&pack);
     if (ok) {
         for (int i = 0; i < side * side; i++) pixels[i] = ((Uint32)bitmap[i] << 24) | 0xFFFFFF;
@@ -352,7 +455,7 @@ static float text_measure(int font_id, const char* text)
     float width = 0;
     while (*text) {
         int c = codepoint(&text);
-        width += font->glyphs[c - GLYPH_FIRST].xadvance / font->density;
+        width += font->glyphs[glyph_index(c)].xadvance / font->density;
     }
     return width;
 }
@@ -366,7 +469,7 @@ static void text_draw(int font_id, const char* text, float x, float y, SDL_Color
     float pen = x;
     while (*text) {
         int c = codepoint(&text);
-        stbtt_packedchar* g = &font->glyphs[c - GLYPH_FIRST];
+        stbtt_packedchar* g = &font->glyphs[glyph_index(c)];
         SDL_FRect src = {g->x0, g->y0, g->x1 - g->x0, g->y1 - g->y0};
         SDL_FRect dst = {pen + g->xoff / font->density,
             y + font->size + g->yoff / font->density,
@@ -579,12 +682,78 @@ static void hud_button_surface(SDL_FRect rect,bool selected,bool available,bool 
         outline((SDL_FRect){rect.x+3,rect.y+3,rect.w-6,rect.h-6},UI_RED_BORDER);
 }
 
+/* PNG replacements keep the inventory ART palette and frame identity. */
+static SDL_Texture* art_inventory_png(tig_art_id_t id, int* width, int* height)
+{
+    if (tig_art_type(id) != TIG_ART_TYPE_ITEM
+        || tig_art_item_id_disposition_get(id) != TIG_ART_ITEM_DISPOSITION_INVENTORY
+        || tig_art_id_frame_get(id) != 0 || tig_art_id_rotation_get(id) != 0) {
+        return NULL;
+    }
+
+    char resource[260];
+    if (name_resolve_path(id, resource, sizeof(resource)) != TIG_OK) return NULL;
+    const char* name = SDL_strrchr(resource, '\\');
+    if (!name || SDL_strchr(++name, '/')) return NULL;
+    size_t length = SDL_strlen(name);
+    if (length <= 4 || SDL_strcasecmp(name + length - 4, ".art") != 0) return NULL;
+
+    int palette = tig_art_id_palette_get(id);
+    char path[300];
+    int written = palette == 0
+        ? SDL_snprintf(path, sizeof(path), "modern-ui/hd-icons/%.*s.png", (int)length - 4, name)
+        : SDL_snprintf(path, sizeof(path), "modern-ui/hd-icons/%.*s.p%d.png", (int)length - 4, name, palette);
+    if (written < 0 || (size_t)written >= sizeof(path)) return NULL;
+    for (char* ch = path; *ch; ch++) *ch = (char)SDL_tolower((unsigned char)*ch);
+
+    SDL_PathInfo info;
+    if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE || info.size > 1024 * 1024) return NULL;
+
+    size_t size;
+    void* bytes = SDL_LoadFile(path, &size);
+    if (!bytes) return NULL;
+    static const unsigned char png_signature[] = {137, 'P', 'N', 'G', 13, 10, 26, 10};
+    int channels;
+    unsigned char* pixels = NULL;
+    if (size >= sizeof(png_signature) && size <= 1024 * 1024
+        && SDL_memcmp(bytes, png_signature, sizeof(png_signature)) == 0
+        && stbi_info_from_memory(bytes, (int)size, width, height, &channels)
+        && *width > 0 && *height > 0 && *width <= 256 && *height <= 256
+        && art_png_bytes + (size_t)*width * *height * 4 <= 16 * 1024 * 1024) {
+        pixels = stbi_load_from_memory(bytes, (int)size, width, height, &channels, 4);
+    }
+    SDL_free(bytes);
+    if (!pixels) return NULL;
+
+    SDL_Texture* texture = NULL;
+    SDL_Surface* surface = SDL_CreateSurfaceFrom(*width, *height, SDL_PIXELFORMAT_RGBA32, pixels, *width * 4);
+    if (surface) {
+        texture = SDL_CreateTextureFromSurface(renderer, surface);
+        SDL_DestroySurface(surface);
+    }
+    stbi_image_free(pixels);
+    if (texture) {
+        SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_LINEAR);
+        art_png_bytes += (size_t)*width * *height * 4;
+    }
+    return texture;
+}
+
 static ArtTexture* art_get(tig_art_id_t id)
 {
     for (int i=0;i<art_count;i++) if (arts[i].id==id) return &arts[i];
     if (art_count >= (int)SDL_arraysize(arts)) return NULL;
     TigArtFrameData fd;
     if (tig_art_frame_data(id,&fd)!=TIG_OK || fd.width<=0 || fd.height<=0) return NULL;
+    int png_width, png_height;
+    SDL_Texture* png = art_inventory_png(id, &png_width, &png_height);
+    if (png) {
+        ArtTexture* art = &arts[art_count++];
+        *art = (ArtTexture){.id = id, .texture = png, .width = png_width, .height = png_height};
+        return art;
+    }
+
     TigVideoBufferCreateInfo ci = {0};
     ci.width=fd.width; ci.height=fd.height;
     ci.background_color=tig_color_make(255,0,255);
@@ -738,7 +907,7 @@ static void wrap_text(const char* input,int style)
         while(*scan && *scan!='\n' && *scan!='\r') {
             const char* prev=scan;
             int c=codepoint(&scan);
-            float advance=fonts[f].glyphs[c-GLYPH_FIRST].xadvance/fonts[f].density;
+            float advance=fonts[f].glyphs[glyph_index(c)].xadvance/fonts[f].density;
             if(width+advance>text_width || scan-start>=500) {
                 end=last_space?last_space:prev;
                 if(end==start) end=scan;
@@ -763,6 +932,10 @@ static void fold(const char* src,char* dst,size_t size)
     size_t n=0;
     while(*src && n+1<size) {
         int c=codepoint(&src);
+        if (c == 0x2018 || c == 0x2019) c = '\'';
+        if (c == 0x201C || c == 0x201D) c = '"';
+        if (c == 0x2013 || c == 0x2014) c = '-';
+        if (c == 0x2026) c = '.';
         if(c>='A' && c<='Z') c+=32;
         if(c>=0xC0 && c<=0xDF) c+=32;
         if(c>=0xE0 && c<=0xE5) c='a';
@@ -771,7 +944,22 @@ static void fold(const char* src,char* dst,size_t size)
         if(c>=0xF2 && c<=0xF6) c='o';
         if(c>=0xF9 && c<=0xFC) c='u';
         if(c==0xE7) c='c';
-        dst[n++]=c<128?(char)c:'?';
+        if(c==0xFD || c==0xFF) c='y';
+        static const Uint16 central_european[] = {0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107, 0x010C, 0x010D, 0x010E, 0x010F, 0x0118, 0x0119, 0x011A, 0x011B, 0x0139, 0x013A, 0x013D, 0x013E, 0x0141, 0x0142, 0x0143, 0x0144, 0x0147, 0x0148, 0x0150, 0x0151, 0x0154, 0x0155, 0x0158, 0x0159, 0x015A, 0x015B, 0x015E, 0x015F, 0x0160, 0x0161, 0x0162, 0x0163, 0x0164, 0x0165, 0x016E, 0x016F, 0x0170, 0x0171, 0x0179, 0x017A, 0x017B, 0x017C, 0x017D, 0x017E};
+        static const char search_ascii[] = "aaaaccccddeeeellllllnnnnoorrrrssssssttttuuuuzzzzzz";
+        for (size_t i = 0; i < SDL_arraysize(central_european); i++) {
+            if (c == central_european[i]) {c = search_ascii[i]; break;}
+        }
+        if (c >= 0x0410 && c <= 0x042F) c += 32;
+        else if (c >= 0x0400 && c <= 0x040F) c += 80;
+        else if (c == 0x0490) c++;
+        if (c >= CYRILLIC_FIRST && c < CYRILLIC_FIRST + CYRILLIC_COUNT) {
+            if (n + 2 >= size) break;
+            dst[n++] = (char)(192 | (c >> 6));
+            dst[n++] = (char)(128 | (c & 63));
+        } else {
+            dst[n++] = c < 128 ? (char)c : '?';
+        }
     }
     dst[n]=0;
 }
@@ -1325,7 +1513,7 @@ static void main_menu_label(SDL_FRect rect,const char* label,SDL_Color color,boo
     float top=font->size,bottom=0,width=text_measure(4,label);
     if(!font->texture || width<=0)return;
     for(const char* p=label;*p;) {
-        int c=codepoint(&p);stbtt_packedchar* g=&font->glyphs[c-GLYPH_FIRST];
+        int c=codepoint(&p);stbtt_packedchar* g=&font->glyphs[glyph_index(c)];
         if(g->y1>g->y0){top=fminf(top,font->size+g->yoff/font->density);bottom=fmaxf(bottom,font->size+g->yoff2/font->density);}
     }
     if(bottom<=top)return;
@@ -1339,7 +1527,7 @@ static void main_menu_label(SDL_FRect rect,const char* label,SDL_Color color,boo
         SDL_SetTextureAlphaMod(font->texture,pass?color.a:220);
         float pen=x;
         for(const char* p=label;*p;) {
-            int c=codepoint(&p);stbtt_packedchar* g=&font->glyphs[c-GLYPH_FIRST];
+            int c=codepoint(&p);stbtt_packedchar* g=&font->glyphs[glyph_index(c)];
             SDL_FRect src={g->x0,g->y0,g->x1-g->x0,g->y1-g->y0};
             SDL_FRect dst={pen+g->xoff/font->density*scale,
                 y+(font->size+g->yoff/font->density)*scale+(pass?0:1.5f),
@@ -1451,9 +1639,74 @@ static void fitted_texture(SDL_Texture* texture,float width,float height,SDL_FRe
     SDL_RenderTexture(renderer,texture,NULL,&rect);
 }
 
+/* Optional PNG sidecars preserve the catalogue ID and classic BMPs. */
+typedef struct HdPortrait {
+    int number;
+    Uint64 age;
+    SDL_Texture* texture;
+    int width;
+    int height;
+} HdPortrait;
+
+static HdPortrait hd_portraits[8];
+static Uint64 hd_portrait_clock;
+
+static HdPortrait* hd_portrait(int number)
+{
+    HdPortrait* oldest = &hd_portraits[0];
+    for (size_t i = 0; i < SDL_arraysize(hd_portraits); i++) {
+        HdPortrait* entry = &hd_portraits[i];
+        if (entry->age && entry->number == number) {
+            entry->age = ++hd_portrait_clock;
+            return entry;
+        }
+        if (entry->age < oldest->age) oldest = entry;
+    }
+
+    SDL_DestroyTexture(oldest->texture);
+    *oldest = (HdPortrait){.number = number, .age = ++hd_portrait_clock};
+
+    char bitmap[260];
+    portrait_path(number, bitmap, sizeof(bitmap), 64);
+    const char* name = SDL_strrchr(bitmap, '\\');
+    if (!name || SDL_strchr(name + 1, '/')) return oldest;
+    name++;
+    size_t length = SDL_strlen(name);
+    if (length <= 4 || SDL_strcasecmp(name + length - 4, ".bmp") != 0) return oldest;
+
+    char path[300];
+    int written = SDL_snprintf(path, sizeof(path), "modern-ui/hd-portraits/%.*s.png",
+        (int)length - 4, name);
+    if (written < 0 || (size_t)written >= sizeof(path)) return oldest;
+
+    int width, height;
+    unsigned char* pixels = portrait_image_load(path, &width, &height);
+    if (!pixels) return oldest;
+    if (width <= 2048 && height <= 2048) {
+        SDL_Surface* surface = SDL_CreateSurfaceFrom(width, height,
+            SDL_PIXELFORMAT_RGBA32, pixels, width * 4);
+        if (surface) {
+            oldest->texture = SDL_CreateTextureFromSurface(renderer, surface);
+            SDL_DestroySurface(surface);
+        }
+        if (oldest->texture) {
+            oldest->width = width;
+            oldest->height = height;
+            SDL_SetTextureScaleMode(oldest->texture, SDL_SCALEMODE_LINEAR);
+            if (SDL_getenv("ARCANUM_HD_PORTRAIT_TRACE")) {
+                tig_debug_printf("HD portrait: id=%d size=%dx%d file=%s\n",
+                    number, width, height, path);
+            }
+        }
+    }
+    stbi_image_free(pixels);
+    return oldest;
+}
+
 static void draw_portrait(int number,SDL_FRect rect)
 {
-    if(number!=portrait_number) {
+    HdPortrait* hd = hd_portrait(number);
+    if (!hd->texture && number!=portrait_number) {
         SDL_DestroyTexture(portrait_texture);portrait_texture=NULL;portrait_number=number;
         char path[260];portrait_path(number,path,sizeof(path),128);
         TigVideoBuffer* buffer=NULL;
@@ -1469,7 +1722,8 @@ static void draw_portrait(int number,SDL_FRect rect)
     }
     fill(rect,(SDL_Color){17,12,9,255});outline(rect,GOLD);
     rect.x+=5;rect.y+=5;rect.w-=10;rect.h-=10;
-    fitted_texture(portrait_texture,portrait_width,portrait_height,rect);
+    if (hd->texture) fitted_texture(hd->texture, hd->width, hd->height, rect);
+    else fitted_texture(portrait_texture, portrait_width, portrait_height, rect);
 }
 
 /* Wrap at Unicode character boundaries, preserving text and explicit newlines.
@@ -1484,7 +1738,7 @@ static int text_paragraph(int font,float line_height,const char* text,SDL_FRect 
         float width=0;char line[1024];
         while(*scan && *scan!='\n') {
             const char* before=scan;int c=codepoint(&scan);
-            float next=fonts[font].glyphs[c-GLYPH_FIRST].xadvance/fonts[font].density;
+            float next=fonts[font].glyphs[glyph_index(c)].xadvance/fonts[font].density;
             if((width+next>rect.w || scan-start>1000) && before>start) {scan=space && space>start ? space : before;break;}
             if(*before==' ') space=before;
             width+=next;
@@ -3297,10 +3551,15 @@ void modern_ui_exit(void)
     tactical_portraits_clear();
     if(option_boolean_file!=MES_FILE_HANDLE_INVALID){mes_unload(option_boolean_file);option_boolean_file=MES_FILE_HANDLE_INVALID;}
     modern_graphics_cancel();
+    SDL_free(ui_translation_data);
+    ui_translation_data = NULL;
+    ui_translation_count = 0;
+    ui_translation_loaded = false;
     tig_video_set_overlay(NULL);tig_video_set_cursor_overlay(NULL);tig_message_set_native_filter(NULL);
     for(int i=0;i<FONT_COUNT;i++) {SDL_DestroyTexture(fonts[i].texture);fonts[i].texture=NULL;}
     for(int i=0;i<art_count;i++) SDL_DestroyTexture(arts[i].texture);
     art_count=0;
+    art_png_bytes=0;
     SDL_DestroyTexture(wood_texture);SDL_DestroyTexture(paper_texture);
     SDL_DestroyTexture(menu_background);menu_background=NULL;
     SDL_DestroyTexture(main_menu_texture);main_menu_texture=NULL;
@@ -3316,6 +3575,11 @@ void modern_ui_exit(void)
     map_cache_clear();
     SDL_DestroyTexture(inventory_actions_texture);inventory_actions_texture=NULL;
     SDL_DestroyTexture(portrait_texture);portrait_texture=NULL;portrait_number=-1;
+    for (size_t i = 0; i < SDL_arraysize(hd_portraits); i++) {
+        SDL_DestroyTexture(hd_portraits[i].texture);
+        hd_portraits[i] = (HdPortrait){0};
+    }
+    hd_portrait_clock = 0;
     SDL_DestroyTexture(save_texture);save_texture=NULL;thumbnail_index=-2;
     wood_texture=paper_texture=NULL;
     SDL_free(book_font_data);
@@ -3364,14 +3628,59 @@ static void capture_reviews(void)
 static void verify_text_layout(void)
 {
     char converted[128],normalized[128];
-    from_game("Une qu\xEAte, une cl\xE9.",converted,sizeof(converted));
-    fold(converted,normalized,sizeof(normalized));
-    if(strcmp(normalized,"une quete, une cle.")!=0) {
+    GameTextEncoding encoding = game_text_encoding();
+    bool russian = encoding == GAME_TEXT_CP1251;
+    bool central_european = encoding == GAME_TEXT_CP1250 || encoding == GAME_TEXT_UTF8;
+    const char* central_sample = "Příliš žluťoučký kůň;  Łódź, zażółć";
+    const char* legacy = "Une qu\xEAte, une cl\xE9.";
+    if (russian) legacy = "\xC0\xF0\xEA\xE0\xED\xF3\xEC";
+    if (encoding == GAME_TEXT_UTF8) legacy = central_sample;
+    if (encoding == GAME_TEXT_CP1250) legacy = "P\xF8""\xED""li\x9A"" \x9E""lu\x9D""ou\xE8""k\xFD"" k\xF9""\xF2"";  \xA3""\xF3""d\x9F"", za\xBF""\xF3""\xB3""\xE6""";
+    from_game(legacy, converted, sizeof(converted));
+    fold(converted, normalized, sizeof(normalized));
+    if (central_european) {
+        char encoded[128], bounded[4];
+        to_game(central_sample, encoded, sizeof(encoded));
+        to_game("čř", bounded, sizeof(bounded));
+        if (strcmp(converted, central_sample) != 0 || strcmp(encoded, legacy) != 0
+            || (encoding == GAME_TEXT_UTF8 && strcmp(bounded, "č") != 0)) {
+            tig_debug_printf("MODERN UI TEST FAILED: CP1250/UTF-8 conversion\n");
+            exit(EXIT_FAILURE);
+        }
+        tig_debug_printf("MODERN UI TEST PASS: Central European text and byte limits\n");
+    }
+    if (russian) {
+        for (int letter = 0x410; letter <= 0x44F; letter++) {
+            for (int f = 0; f < FONT_COUNT; f++) {
+                if (fonts[f].glyphs[glyph_index(letter)].xadvance <= 0) {
+                    tig_debug_printf("MODERN UI TEST FAILED: Cyrillic glyph U+%04X in font %d\n", letter, f);
+                    exit(EXIT_FAILURE);
+                }
+            }
+        }
+        const int extras[] = {0x401, 0x451, 0x2014, 0x2026, 0x2116};
+        for (size_t i = 0; i < SDL_arraysize(extras); i++) {
+            for (int f = 0; f < FONT_COUNT; f++) {
+                if (fonts[f].glyphs[glyph_index(extras[i])].xadvance <= 0) {
+                    tig_debug_printf("MODERN UI TEST FAILED: Cyrillic punctuation U+%04X in font %d\n", extras[i], f);
+                    exit(EXIT_FAILURE);
+                }
+            }
+        }
+        tig_debug_printf("MODERN UI TEST PASS: Russian letters and punctuation in all native font sizes\n");
+        char round_trip[128];
+        to_game(converted, round_trip, sizeof(round_trip));
+        if (strcmp(legacy, round_trip) != 0 || strcmp(converted, "Арканум") != 0) {
+            tig_debug_printf("MODERN UI TEST FAILED: CP1251 round trip\n");
+            exit(EXIT_FAILURE);
+        }
+    }
+    if (strcmp(normalized, russian ? "арканум" : central_european ? "prilis zlutoucky kun;  lodz, zazolc" : "une quete, une cle.") != 0) {
         tig_debug_printf("MODERN UI TEST FAILED: encoding/search\n");exit(EXIT_FAILURE);
     }
     char sample[12000],original[12000],rejoined[12000];
     SDL_strlcpy(sample,"1 janvier 1885\n",sizeof(sample));
-    for(int i=0;i<60;i++) SDL_strlcat(sample,"Une clé oubliée mène à une quête. ",sizeof(sample));
+    for(int i=0;i<60;i++) SDL_strlcat(sample, russian ? "Старый ключ открывает дверь. " : "Une clé oubliée mène à une quête. ", sizeof(sample));
     for(int i=0;i<400;i++) SDL_strlcat(sample,"w",sizeof(sample));
     SDL_strlcat(sample," fin.",sizeof(sample));
     size_t k=0;
@@ -3393,7 +3702,7 @@ static void verify_text_layout(void)
         }
     }
     text_width=saved_width;line_count=0;dirty=true;
-    tig_debug_printf("MODERN UI TEST PASS: CP1252 accents, search normalization, lossless wrapping at 4 widths\n");
+    tig_debug_printf("MODERN UI TEST PASS: encoding, search normalization, lossless wrapping at 4 widths\n");
 }
 
 #include "modern_map_startup.inc"

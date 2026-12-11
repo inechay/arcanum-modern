@@ -4,7 +4,7 @@
 
 #define UAP_ROOT_FR "modern-ui/uap-fr/active/"
 #define UAP_ROOT_EN "modern-ui/uap-en/active/"
-static char module_paths[5][TIG_MAX_PATH];
+static char module_paths[6][TIG_MAX_PATH];
 static bool disabled;
 
 static const char* active_root(void)
@@ -72,9 +72,29 @@ static bool hotfix_load(void)
     return tig_file_repository_add(path);
 }
 
+bool modern_language_pack_directory(char* path, const char* directory)
+{
+    const char* language = SDL_getenv("ARCANUM_UI_LANGUAGE");
+    if (!language) return false;
+    size_t length = SDL_strlen(language);
+    if (length < 2 || length > 15) return false;
+    for (size_t i = 0; i < length; i++) {
+        if ((language[i] < 'a' || language[i] > 'z') && language[i] != '-') return false;
+    }
+    SDL_snprintf(path, TIG_MAX_PATH, "modern-ui/language-packs/%s/%s", language, directory);
+    SDL_PathInfo info;
+    return SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY;
+}
+
+static bool load_language_pack(void)
+{
+    char path[TIG_MAX_PATH];
+    return !modern_language_pack_directory(path, "global") || tig_file_repository_add(path);
+}
+
 bool modern_uap_load(void)
 {
-    if (!modern_uap_ready()) return hotfix_load();
+    if (!modern_uap_ready()) return hotfix_load() && load_language_pack();
     const char* root = active_root();
     bool french = !strcmp(root, UAP_ROOT_FR);
     const char* archives[] = {
@@ -98,7 +118,7 @@ bool modern_uap_load(void)
             return false;
         }
     }
-    return hotfix_load();
+    return hotfix_load() && load_language_pack();
 }
 
 bool modern_uap_module_load(const char* module)
@@ -139,12 +159,20 @@ bool modern_uap_module_load(const char* module)
             SDL_strlcpy(module_paths[mounted++], path, TIG_MAX_PATH);
         }
     }
+    char path[TIG_MAX_PATH];
+    if (!SDL_strcasecmp(module, "Arcanum") && modern_language_pack_directory(path, "module")) {
+        if (!tig_file_repository_add(path)) {
+            modern_uap_module_unload();
+            return false;
+        }
+        SDL_strlcpy(module_paths[mounted], path, TIG_MAX_PATH);
+    }
     return true;
 }
 
 void modern_uap_module_unload(void)
 {
-    for (int i = 4; i >= 0; i--) {
+    for (int i = (int)SDL_arraysize(module_paths) - 1; i >= 0; i--) {
         if (*module_paths[i]) tig_file_repository_remove(module_paths[i]);
         *module_paths[i] = 0;
     }
