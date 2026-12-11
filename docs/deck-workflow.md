@@ -82,7 +82,9 @@ docked Deck.
 | --- | --- |
 | Worktrees, build, tests, packaging, test install deployment, smoke, rollback, save backups, Codex review, evidence logs | Account logins (Claude, Codex, `gh`), `sudo` commands, visual/gameplay acceptance, any upstream PR, closing Marvin cards |
 
-There is no unattended polling: an agent runs the loop when asked to work on a card.
+There is no unattended polling: an agent runs the loop when asked to work on a card, in an
+interactive Claude Code session started by Ilya. Telegram approvals are not configured;
+approvals and permission prompts happen in that session.
 Stop a running step with Ctrl+C; `podman ps` lists running SDK containers (`podman stop
 <id>`). No `ard` step publishes, pushes or merges; task branches are pushed to the fork
 explicitly.
