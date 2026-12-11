@@ -116,3 +116,31 @@ that type of control, alongside related commands. Follow the existing ordering,
 layout and interaction patterns instead of adding a separate special-purpose row.
 Before declaring UI work complete, inspect the full rendered screen, including
 pagination and footer controls, against the user's request.
+
+## Steam Deck Agent Workflow
+
+Applies to the local Steam Deck workspace (`tools/deck/`); full procedure in
+`docs/deck-workflow.md`. Where it conflicts with the rules above, this section wins locally.
+
+- Tasks, dependencies and acceptance criteria come from Marvin cards (`MRV-NNN`). Read the
+  card before work, transition it to `running`, attach results and move it to `review`.
+  Close a card only after Ilya accepts it.
+- Roles: Claude Code implements; Codex CLI reviews independently (read-only) and implements
+  only when a card is explicitly assigned to it; Ilya authorizes accounts and accepts
+  visual and gameplay results on the docked Steam Deck.
+- One task per worktree and branch: `ard task MRV-NNN slug` creates `mrv/MRV-NNN-slug` under
+  `wt/`. Never let two agents edit the same worktree. Run `ard` steps in order:
+  `build`, `test`, `package`, `deploy-test`, `smoke`, `review`, `rollback`.
+- Never write to the player's game copy, its saves, the faulty SD card or paths in
+  `ARD_PROTECTED`; `ard` refuses them. Deploy only to the isolated test install. The
+  rule above that authorizes deploying to the main installation does not apply here.
+- One heavy job (build, tests, packaging, smoke, deployment) at a time; `ard` holds a lock
+  and limits container CPUs and memory. Check `ard preflight` before long runs.
+- No `sudo`, no disabling SteamOS read-only mode, no sandbox or approval bypass, no
+  credentials in Git. Machine paths live in `~/.config/arcanum-dev/env`.
+- Do not push to upstream or open upstream PRs without Ilya's agreement on direction.
+  `ard upstream-branch` prepares `pr/<name>` with only the task commits; push it to the
+  `fork` remote only when asked. Never merge.
+- A task is done when: card criteria are met; `ard test` passes; the package deploys,
+  passes `ard smoke` and rolls back; Codex review has no open blocker or major finding;
+  results and evidence are attached to the card.

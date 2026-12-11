@@ -1,0 +1,35 @@
+# Build/test SDK for Arcanum Renaissance on Steam Deck (rootless Podman).
+# Mirrors the `linux` job of .github/workflows/release.yml (Ubuntu 22.04, glibc 2.35)
+# and adds Go 1.24 for the launcher, Node 22 for the save-editor test and Xvfb for headless smoke runs.
+FROM docker.io/library/ubuntu:22.04@sha256:b682e31336cc8e0a73ed91ab32b7a95e32591c5ff09994490a20accf9b3600f9
+
+ARG GO_VERSION=1.24.13
+ARG GO_SHA256=1fc94b57134d51669c72173ad5d49fd62afb0f1db9bf3f798fd98ee423f8d730
+ARG NODE_VERSION=v22.24.0
+ARG NODE_SHA256=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      build-essential cmake ninja-build git python3 python3-pil binutils unzip zip curl ca-certificates \
+      pkg-config nasm xz-utils \
+      libx11-dev libxext-dev libxrandr-dev libxi-dev libxinerama-dev libxcursor-dev \
+      libasound2-dev libpulse-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libudev-dev \
+      libdrm-dev libgbm-dev \
+      xvfb xdotool x11-utils libgl1-mesa-dri \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSL --retry 3 --max-time 300 -o /tmp/go.tgz "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" \
+ && echo "${GO_SHA256}  /tmp/go.tgz" | sha256sum -c - \
+ && tar -C /usr/local -xzf /tmp/go.tgz && rm /tmp/go.tgz
+
+# node:test in tests/test_save_editor.cjs needs Node >= 18 (Ubuntu 22.04 ships 12).
+RUN curl -fsSL --retry 3 --max-time 300 -o /tmp/node.txz "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-x64.tar.xz" \
+ && echo "${NODE_SHA256}  /tmp/node.txz" | sha256sum -c - \
+ && tar -C /usr/local --strip-components=1 -xJf /tmp/node.txz && rm /tmp/node.txz
+
+ENV PATH=/usr/local/go/bin:$PATH \
+    GOTOOLCHAIN=local \
+    GOFLAGS=-modcacherw
+
+# Repository worktrees are bind-mounted from the host and owned by the host user.
+RUN git config --system --add safe.directory '*'

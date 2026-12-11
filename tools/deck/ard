@@ -1,0 +1,490 @@
+#!/usr/bin/env bash
+# ard — Arcanum Renaissance development loop on Steam Deck.
+# See docs/deck-workflow.md. Never writes to the player's game copy, saves or protected media.
+set -euo pipefail
+shopt -s nullglob
+
+ARD_CONFIG=${ARD_CONFIG:-"$HOME/.config/arcanum-dev/env"}
+# shellcheck disable=SC1090
+[[ -f "$ARD_CONFIG" ]] && source "$ARD_CONFIG"
+
+ARD_ROOT=${ARD_ROOT:-"$HOME/Games/Arcanum-dev"}
+ARD_REPO=${ARD_REPO:-"$ARD_ROOT/src"}
+ARD_WT=${ARD_WT:-"$ARD_ROOT/wt"}
+ARD_STATE=${ARD_STATE:-"$ARD_ROOT/state"}
+ARD_BACKUPS=${ARD_BACKUPS:-"$ARD_ROOT/backups"}
+ARD_IMAGE=${ARD_IMAGE:-localhost/arcanum-deck-sdk:2}
+ARD_BASE=${ARD_BASE:-deck/workflow}
+ARD_UPSTREAM=${ARD_UPSTREAM:-upstream/main}
+ARD_JOBS=${ARD_JOBS:-4}
+ARD_CPUS=${ARD_CPUS:-6}
+ARD_MEMORY=${ARD_MEMORY:-8g}
+ARD_MIN_FREE_HOME_GB=${ARD_MIN_FREE_HOME_GB:-3}
+ARD_MIN_FREE_TEST_GB=${ARD_MIN_FREE_TEST_GB:-5}
+ARD_SAVE_BACKUP_KEEP=${ARD_SAVE_BACKUP_KEEP:-30}
+ARD_SMOKE_TIMEOUT=${ARD_SMOKE_TIMEOUT:-90}
+# Machine-specific, from $ARD_CONFIG:
+#   ARD_GAME       player's game copy (read-only source for the test install)
+#   ARD_TEST_ROOT  directory on healthy storage holding install/ and snapshots/
+#   ARD_PROTECTED  colon-separated paths that must never be written (e.g. faulty SD card mount)
+ARD_GAME=${ARD_GAME:-}
+ARD_TEST_ROOT=${ARD_TEST_ROOT:-}
+ARD_PROTECTED=${ARD_PROTECTED:-}
+ARD_BUILD_DIR=build/linux-x64
+ARD_ZIP=dist/ArcanumModern-linux-x64.zip
+
+STAMP=$(date +%Y%m%d-%H%M%S)
+
+say() { printf 'ard: %s\n' "$*" >&2; }
+die() { printf 'ard: error: %s\n' "$*" >&2; exit 1; }
+
+need_config() {
+    [[ -n "$ARD_GAME" && -n "$ARD_TEST_ROOT" ]] || die "set ARD_GAME and ARD_TEST_ROOT in $ARD_CONFIG"
+}
+
+# Refuse any write target inside the player's game copy, a protected path or on SD/MMC media.
+guard_write() {
+    local target real p src
+    target=$1
+    real=$(realpath -m -- "$target")
+    local protected=()
+    [[ -n "$ARD_GAME" ]] && protected+=("$(realpath -m -- "$ARD_GAME")")
+    IFS=: read -r -a extra <<< "$ARD_PROTECTED"
+    for p in "${extra[@]}"; do [[ -n "$p" ]] && protected+=("$(realpath -m -- "$p")"); done
+    for p in "${protected[@]}"; do
+        [[ "$real" == "$p" || "$real" == "$p"/* ]] && die "refusing to write protected path: $real"
+    done
+    local probe=$real
+    while [[ ! -e "$probe" ]]; do probe=$(dirname -- "$probe"); done
+    src=$(findmnt -no SOURCE --target "$probe" 2>/dev/null || true)
+    [[ "$src" == /dev/mmcblk* ]] && die "refusing to write to SD/MMC storage ($src): $real"
+    return 0
+}
+
+free_gb() { df -P -BG -- "$1" | awk 'NR==2 {sub("G","",$4); print $4}'; }
+
+check_free() {
+    local path=$1 min=$2 free
+    free=$(free_gb "$path")
+    (( free >= min )) || die "only ${free} GB free on $path (need ${min} GB)"
+}
+
+heavy_lock() {
+    mkdir -p "$ARD_STATE"
+    exec 9> "$ARD_STATE/heavy.lock"
+    flock -n 9 || die "another heavy job (build/test/package/smoke/deploy) is running"
+}
+
+# Resolve a worktree argument (name under $ARD_WT, a path, or the current checkout).
+worktree() {
+    local arg=${1:-} dir
+    if [[ -z "$arg" ]]; then dir=$(git rev-parse --show-toplevel 2>/dev/null) || die "not in a worktree; pass one"
+    elif [[ -d "$ARD_WT/$arg" ]]; then dir=$ARD_WT/$arg
+    elif [[ -d "$arg" ]]; then dir=$(cd -- "$arg" && git rev-parse --show-toplevel)
+    else die "unknown worktree: $arg"; fi
+    dir=$(realpath -- "$dir")
+    [[ "$dir" == "$(realpath -- "$ARD_REPO")" || "$dir" == "$(realpath -m -- "$ARD_WT")"/* ]] \
+        || die "worktree must be $ARD_REPO or under $ARD_WT: $dir"
+    printf '%s\n' "$dir"
+}
+
+branch_of() { git -C "$1" rev-parse --abbrev-ref HEAD; }
+evidence_dir() {
+    local d
+    d="$ARD_STATE/evidence/$(branch_of "$1" | tr '/' '_')"
+    mkdir -p "$d"; printf '%s\n' "$d"
+}
+
+# Run a command in the SDK container with the workspace mounted at the same absolute path.
+in_sdk() {
+    local wt=$1; shift
+    podman image exists "$ARD_IMAGE" || die "SDK image missing; run: ard bootstrap"
+    mkdir -p "$ARD_STATE/cache/deps" "$ARD_STATE/cache/go"
+    podman run --rm --init --cpus "$ARD_CPUS" --memory "$ARD_MEMORY" \
+        -v "$ARD_ROOT:$ARD_ROOT" -v "$ARD_STATE/cache/go:/root/go" -w "$wt" \
+        -e ARCANUM_BUILD_DIR="$ARD_BUILD_DIR" -e ARCANUM_BUILD_JOBS="$ARD_JOBS" \
+        -e ARCANUM_DEPENDENCY_CACHE="$ARD_STATE/cache/deps" \
+        "$ARD_IMAGE" bash -c "$*"
+}
+
+# Log stdout/stderr of a step to the branch evidence directory.
+logged() {
+    local wt=$1 name=$2; shift 2
+    local log
+    log="$(evidence_dir "$wt")/$STAMP-$name.log"
+    say "$name: logging to $log"
+    { printf '# %s  %s  commit %s\n' "$name" "$(date -Is)" "$(git -C "$wt" rev-parse HEAD)"
+      "$@"; } 2>&1 | tee "$log"
+}
+
+# Metadata fingerprint of the player's game copy (generated HD map cache excluded).
+game_fingerprint() {
+    (cd -- "$ARD_GAME" && find . -path ./modern-ui/local-maps -prune -o -printf '%p\t%s\t%T@\n' \
+        | LC_ALL=C sort | sha256sum | cut -d' ' -f1)
+}
+
+assert_game_untouched() {
+    local before=$1 after
+    after=$(game_fingerprint)
+    [[ "$before" == "$after" ]] || die "player's game copy changed during this command ($before -> $after); investigate"
+    say "player's game copy unchanged (fingerprint ${after:0:16})"
+}
+
+test_install() { printf '%s\n' "$ARD_TEST_ROOT/install"; }
+
+require_test_install() {
+    need_config
+    [[ -f "$(test_install)/.ard-test-install" ]] || die "no test install; run: ard test-install"
+}
+
+cmd_preflight() {
+    local fail=0
+    check() { if eval "$2" >/dev/null 2>&1; then printf '  ok    %s\n' "$1"; else printf '  FAIL  %s\n' "$1"; fail=1; fi; }
+    warn() { if eval "$2" >/dev/null 2>&1; then printf '  ok    %s\n' "$1"; else printf '  warn  %s\n' "$1"; fi; }
+    echo "SteamOS $(. /etc/os-release; echo "$VERSION_ID build $BUILD_ID"), $(uname -m), kernel $(uname -r)"
+    echo "tools: $(git --version | cut -d' ' -f3) git, podman $(podman --version | cut -d' ' -f3), $(codex --version 2>/dev/null), claude $(claude --version 2>/dev/null | cut -d' ' -f1), gh $(gh --version 2>/dev/null | head -1 | cut -d' ' -f3)"
+    check "config $ARD_CONFIG" "[[ -n '$ARD_GAME' && -n '$ARD_TEST_ROOT' ]]"
+    check "repository $ARD_REPO" "git -C '$ARD_REPO' rev-parse"
+    check "remote upstream" "git -C '$ARD_REPO' remote get-url upstream"
+    check "SDK image $ARD_IMAGE" "podman image exists '$ARD_IMAGE'"
+    check "codex CLI" "command -v codex"
+    warn "gh authenticated" "gh auth status"
+    check "player game copy readable" "[[ -r '$ARD_GAME/arcanum1.dat' ]]"
+    check "test root not on SD/MMC" "! findmnt -no SOURCE --target '$(dirname -- "$ARD_TEST_ROOT")' | grep -q '^/dev/mmcblk'"
+    check "free on $ARD_ROOT >= ${ARD_MIN_FREE_HOME_GB} GB ($(free_gb "$ARD_ROOT") GB)" "(( \$(free_gb '$ARD_ROOT') >= $ARD_MIN_FREE_HOME_GB ))"
+    check "free on test root >= ${ARD_MIN_FREE_TEST_GB} GB ($(free_gb "$(dirname -- "$ARD_TEST_ROOT")") GB)" \
+        "(( \$(free_gb '$(dirname -- "$ARD_TEST_ROOT")') >= $ARD_MIN_FREE_TEST_GB ))"
+    warn "test install present" "[[ -f '$ARD_TEST_ROOT/install/.ard-test-install' ]]"
+    warn "on AC power" "grep -qx 1 /sys/class/power_supply/ACAD/online"
+    warn "no heavy job running" "flock -n '$ARD_STATE/heavy.lock' true"
+    return $fail
+}
+
+cmd_bootstrap() {
+    need_config
+    mkdir -p "$ARD_WT" "$ARD_STATE/logs" "$ARD_STATE/evidence" "$ARD_STATE/cache" "$ARD_BACKUPS"
+    guard_write "$ARD_ROOT"; guard_write "$ARD_TEST_ROOT"
+    if ! podman image exists "$ARD_IMAGE"; then
+        check_free "$ARD_ROOT" "$ARD_MIN_FREE_HOME_GB"
+        say "building SDK image $ARD_IMAGE"
+        podman build -t "$ARD_IMAGE" -f "$ARD_REPO/tools/deck/Containerfile" "$ARD_REPO/tools/deck" \
+            2>&1 | tee "$ARD_STATE/logs/$STAMP-sdk-image.log"
+    fi
+    git -C "$ARD_REPO" fetch --quiet upstream
+    [[ -f "$(test_install)/.ard-test-install" ]] || cmd_test_install
+    cmd_backup_saves
+    cmd_preflight
+}
+
+cmd_task() {
+    local id=${1:-} slug=${2:-} base=${3:-$ARD_BASE}
+    [[ "$id" =~ ^MRV-[0-9]+$ ]] || die "usage: ard task MRV-NNN short-slug [base]"
+    [[ "$slug" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] || die "slug must match [a-z0-9-]"
+    local name=$id-$slug
+    [[ -e "$ARD_WT/$name" ]] && die "worktree exists: $ARD_WT/$name"
+    git -C "$ARD_REPO" rev-parse --verify --quiet "$base" >/dev/null || die "unknown base: $base"
+    mkdir -p "$ARD_WT"
+    git -C "$ARD_REPO" worktree add -b "mrv/$name" "$ARD_WT/$name" "$base"
+    say "worktree $ARD_WT/$name on branch mrv/$name (base $base @ $(git -C "$ARD_REPO" rev-parse --short "$base"))"
+}
+
+cmd_build() {
+    local wt; wt=$(worktree "${1:-}")
+    heavy_lock; check_free "$ARD_ROOT" "$ARD_MIN_FREE_HOME_GB"
+    logged "$wt" build in_sdk "$wt" "set -e; ./build.sh; cmake --build $ARD_BUILD_DIR --parallel $ARD_JOBS --target check-name-input check-gamepad check-save-directory"
+    # Seed the shared dependency cache from the first successful build.
+    local src
+    for src in "$wt/$ARD_BUILD_DIR"/_deps/*-src; do
+        [[ -d "$ARD_STATE/cache/deps/$(basename "$src")" ]] || cp -a "$src" "$ARD_STATE/cache/deps/"
+    done
+}
+
+# Unit/regression tests: the same list the release workflow's Linux job runs.
+ci_test_lines() {
+    awk '/name: Check tactical camera and input handling/{p=1; next} p && /- name:/{exit} p && /^ +(python3|node) tests\//{sub(/^ +/,""); print}' \
+        "$1/.github/workflows/release.yml"
+}
+
+cmd_test() {
+    local wt; wt=$(worktree "${1:-}")
+    heavy_lock
+    local list; list=$(ci_test_lines "$wt")
+    [[ -n "$list" ]] || die "no tests found in release workflow"
+    [[ -x "$wt/$ARD_BUILD_DIR/check-name-input" ]] || die "build first: ard build"
+    local script
+    script=$(cat <<EOF
+fail=0; n=0
+run() { n=\$((n+1)); if "\$@" > /tmp/t.log 2>&1; then echo "PASS \$*"; else echo "FAIL \$*"; sed 's/^/    /' /tmp/t.log | tail -40; fail=\$((fail+1)); fi; }
+$(sed 's/^/run /' <<< "$list")
+run python3 tests/test_linux_package.py
+run python3 tests/test_house_catalog.py
+run bash -c 'cd "\$(mktemp -d)" && "$wt/$ARD_BUILD_DIR/check-save-directory"'
+run $ARD_BUILD_DIR/check-name-input
+run $ARD_BUILD_DIR/check-gamepad
+echo "SUMMARY: \$((n-fail))/\$n passed"
+exit \$((fail>0))
+EOF
+)
+    logged "$wt" test in_sdk "$wt" "$script"
+}
+
+cmd_package() {
+    local wt; wt=$(worktree "${1:-}")
+    heavy_lock
+    [[ -x "$wt/$ARD_BUILD_DIR/arcanum-ce" ]] || die "build first: ard build"
+    logged "$wt" package in_sdk "$wt" "set -e
+python3 tools/package-linux.py --exe $ARD_BUILD_DIR/arcanum-ce --build-dir $ARD_BUILD_DIR
+python3 tests/test_linux_package.py $ARD_ZIP
+python3 tests/test_dependency_source_packages.py $ARD_ZIP dist/ArcanumModern-dependency-sources-linux-x64.zip
+RENAISSANCE_LAUNCHER_PACKAGE=\$PWD/$ARD_ZIP build/launcher/launcher-tests-linux
+xvfb-run -a python3 tests/test_launcher_ui.py $ARD_BUILD_DIR/renaissance-launcher-ui
+d=\$(mktemp -d); unzip -q $ARD_ZIP -d \$d; cd \$d
+ldd ./arcanum-modern | tee deps.txt; ! grep -q 'not found' deps.txt
+./arcanum-modern --check-movies
+sha256sum $wt/$ARD_ZIP"
+    local ev; ev=$(evidence_dir "$wt")
+    sha256sum "$wt/$ARD_ZIP" | tee "$ev/$STAMP-package.sha256"
+}
+
+cmd_test_install() {
+    need_config
+    local inst; inst=$(test_install)
+    guard_write "$inst"
+    [[ -f "$inst/.ard-test-install" ]] && die "test install exists: $inst (use: ard test-install --recreate)"
+    [[ "${1:-}" == --recreate || ! -e "$inst" ]] || die "$inst exists but is not a test install"
+    check_free "$(dirname -- "$ARD_TEST_ROOT")" "$ARD_MIN_FREE_TEST_GB"
+    heavy_lock
+    local before; before=$(game_fingerprint)
+    mkdir -p "$ARD_TEST_ROOT/snapshots"
+    say "copying $ARD_GAME -> $inst (without saves, logs and generated HD map cache)"
+    rsync -a --info=stats1 \
+        --exclude='/modules/*/Save/' --exclude='/modern-ui/local-maps/' --exclude='/modern-ui/.map-work/' \
+        --exclude='*.log' --exclude='*.log.*' \
+        "$ARD_GAME/" "$inst/"
+    local m; for m in "$inst"/modules/*/; do mkdir -p "$m/Save"; done
+    printf 'source=%s\ncreated=%s\nsource_fingerprint=%s\n' "$ARD_GAME" "$(date -Is)" "$before" > "$inst/.ard-test-install"
+    printf 'id\tstate\tbranch\tcommit\tzip_sha256\ttime\n' > "$ARD_TEST_ROOT/deploy-history.tsv"
+    assert_game_untouched "$before"
+}
+
+cmd_backup_saves() {
+    need_config
+    mkdir -p "$ARD_BACKUPS"; guard_write "$ARD_BACKUPS"
+    local label dir out
+    for label in player test; do
+        if [[ $label == player ]]; then dir=$ARD_GAME; else dir=$(test_install); fi
+        [[ -d "$dir/modules" ]] || continue
+        local saves=("$dir"/modules/*/Save)
+        (( ${#saves[@]} )) || continue
+        out="$ARD_BACKUPS/saves-$label-$STAMP.tar.gz"
+        tar -C "$dir" -czf "$out" "${saves[@]#"$dir"/}"
+        tar -tzf "$out" >/dev/null
+        say "saves backup: $out ($(tar -tzf "$out" | grep -vc '/$') files)"
+        # Retention: keep the newest $ARD_SAVE_BACKUP_KEEP per label.
+        ls -1t "$ARD_BACKUPS"/saves-"$label"-*.tar.gz | tail -n +"$((ARD_SAVE_BACKUP_KEEP + 1))" | xargs -r rm -f --
+    done
+}
+
+cmd_deploy_test() {
+    local wt; wt=$(worktree "${1:-}")
+    require_test_install
+    local inst zip; inst=$(test_install); zip=$wt/$ARD_ZIP
+    [[ -f "$zip" ]] || die "package first: ard package"
+    guard_write "$inst"
+    check_free "$(dirname -- "$ARD_TEST_ROOT")" 1
+    cmd_backup_saves
+    heavy_lock
+    local before; before=$(game_fingerprint)
+    local commit id snap
+    commit=$(git -C "$wt" rev-parse HEAD)
+    id=$STAMP-${commit:0:10}
+    snap=$ARD_TEST_ROOT/snapshots/$id
+    mkdir -p "$snap/payload" "$snap/before"
+    unzip -q "$zip" -d "$snap/payload"
+    (cd "$snap/payload" && find . -type f -o -type l | sed 's|^\./||' | LC_ALL=C sort) > "$snap/files.txt"
+    : > "$snap/new-files.txt"
+    local f
+    while IFS= read -r f; do
+        if [[ -e "$inst/$f" || -L "$inst/$f" ]]; then
+            mkdir -p "$snap/before/$(dirname -- "$f")"; cp -a -- "$inst/$f" "$snap/before/$f"
+        else
+            printf '%s\n' "$f" >> "$snap/new-files.txt"
+        fi
+    done < "$snap/files.txt"
+    cp -a "$snap/payload/." "$inst/"
+    rm -rf "$snap/payload"
+    local zsha; zsha=$(sha256sum "$zip" | cut -d' ' -f1)
+    printf '{"id":"%s","branch":"%s","commit":"%s","zip_sha256":"%s","files":%s,"new_files":%s,"time":"%s"}\n' \
+        "$id" "$(branch_of "$wt")" "$commit" "$zsha" "$(wc -l < "$snap/files.txt")" "$(wc -l < "$snap/new-files.txt")" "$(date -Is)" \
+        | tee "$snap/manifest.json" > "$(evidence_dir "$wt")/$STAMP-deploy.json"
+    printf '%s\tdeployed\t%s\t%s\t%s\t%s\n' "$id" "$(branch_of "$wt")" "$commit" "$zsha" "$(date -Is)" >> "$ARD_TEST_ROOT/deploy-history.tsv"
+    say "deployed $id to $inst ($(wc -l < "$snap/files.txt") files); undo with: ard rollback $id"
+    assert_game_untouched "$before"
+}
+
+cmd_rollback() {
+    require_test_install
+    local inst id; inst=$(test_install)
+    id=${1:-$(awk -F'\t' '$2=="deployed"{id=$1} END{print id}' "$ARD_TEST_ROOT/deploy-history.tsv")}
+    [[ -n "$id" && "$id" =~ ^[0-9-]+[0-9a-f]+$ ]] || die "nothing to roll back"
+    local snap=$ARD_TEST_ROOT/snapshots/$id
+    [[ -f "$snap/files.txt" ]] || die "no snapshot $id"
+    awk -F'\t' -v id="$id" '$1==id && $2=="deployed"{f=1} END{exit !f}' "$ARD_TEST_ROOT/deploy-history.tsv" \
+        || die "$id is not an active deployment"
+    local later
+    later=$(awk -F'\t' -v id="$id" 'f && $2=="deployed"{print $1} $1==id{f=1}' "$ARD_TEST_ROOT/deploy-history.tsv")
+    [[ -z "$later" ]] || die "roll back newer deployments first: $later"
+    guard_write "$inst"; cmd_backup_saves; heavy_lock
+    local before; before=$(game_fingerprint)
+    local f
+    while IFS= read -r f; do rm -f -- "$inst/$f"; done < "$snap/new-files.txt"
+    cp -a "$snap/before/." "$inst/"
+    # Verify restored files byte-for-byte.
+    (cd "$snap/before" && find . -type f -print0 | xargs -0r sha256sum) > "$snap/before.sha256"
+    (cd "$inst" && sha256sum --quiet -c "$snap/before.sha256") || die "restored files differ from snapshot"
+    while IFS= read -r f; do [[ ! -e "$inst/$f" ]] || die "new file still present: $f"; done < "$snap/new-files.txt"
+    awk -F'\t' -v OFS='\t' -v id="$id" '$1==id{$2="rolled-back"} {print}' "$ARD_TEST_ROOT/deploy-history.tsv" > "$ARD_TEST_ROOT/deploy-history.tmp"
+    mv "$ARD_TEST_ROOT/deploy-history.tmp" "$ARD_TEST_ROOT/deploy-history.tsv"
+    say "rolled back $id; test install restored and verified"
+    assert_game_untouched "$before"
+}
+
+# Headless start of the deployed engine on real game data; passes on the built-in UI self-test.
+cmd_smoke() {
+    require_test_install
+    local inst; inst=$(test_install)
+    local wt; wt=$(worktree "${1:-}")
+    heavy_lock
+    podman image exists "$ARD_IMAGE" || die "SDK image missing"
+    local log; log="$(evidence_dir "$wt")/$STAMP-smoke.log"
+    local before; before=$(game_fingerprint)
+    say "smoke: logging to $log"
+    podman run --rm --init --cpus "$ARD_CPUS" --memory "$ARD_MEMORY" -v "$inst:/game" -w /game \
+        -e SMOKE_TIMEOUT="$ARD_SMOKE_TIMEOUT" "$ARD_IMAGE" bash -c '
+set -u
+Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 & export DISPLAY=:99
+for i in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep .2; done
+env SDL_AUDIO_DRIVER=dummy SDL_RENDER_DRIVER=software ARCANUM_UI_SELFTEST=1 LD_LIBRARY_PATH=/game/ArcanumModern/lib \
+    ./arcanum-modern -window -geometry=1280x800 > /tmp/smoke.log 2>&1 & pid=$!
+status=1
+for i in $(seq $((SMOKE_TIMEOUT*2))); do
+    if grep -q "MODERN UI TEST PASS" /tmp/smoke.log; then status=0; break; fi
+    if grep -q "MODERN UI TEST FAILED" /tmp/smoke.log || ! kill -0 $pid 2>/dev/null; then break; fi
+    [ $i -le 30 ] && xdotool key Escape >/dev/null 2>&1
+    sleep .5
+done
+kill -KILL $pid 2>/dev/null; wait $pid 2>/dev/null
+cat /tmp/smoke.log
+[ $status = 0 ] && echo "SMOKE: PASS" || echo "SMOKE: FAIL"
+exit $status' 2>&1 | tee "$log"
+    assert_game_untouched "$before"
+}
+
+# Independent read-only review of the branch diff by Codex CLI. Codex config is not modified.
+cmd_review() {
+    local wt; wt=$(worktree "${1:-}")
+    local base=${2:-$ARD_BASE}
+    local ev out; ev=$(evidence_dir "$wt"); out=$ev/$STAMP-codex-review.md
+    git -C "$wt" diff --quiet || die "commit the change before review"
+    local prompt
+    prompt="Independent reviewer for branch $(branch_of "$wt") against $base in Arcanum Renaissance.
+Follow AGENTS.md. Review only the diff $base...HEAD for correctness, regressions, safety and scope.
+Build, test, package, deploy and smoke logs for this branch are in $ev (read them; do not rerun heavy jobs).
+Report each finding with severity (blocker/major/minor/nit), file:line, reproduction or reasoning, and a
+recommended change. End with a verdict line: 'VERDICT: approve' or 'VERDICT: changes requested'."
+    say "codex review (read-only sandbox) -> $out"
+    codex exec -s read-only -C "$wt" -o "$out" review --base "$base" "$prompt" 2>&1 | tee "$ev/$STAMP-codex-review.log" >/dev/null
+    cat "$out"
+}
+
+# Branch with only the task commits on top of upstream, for an agreed upstream PR. Never pushes.
+cmd_upstream_branch() {
+    local wt; wt=$(worktree "${1:-}")
+    local br pr tmp; br=$(branch_of "$wt"); pr=pr/${br#mrv/}
+    git -C "$ARD_REPO" fetch --quiet upstream
+    tmp=$ARD_WT/.${pr//\//_}
+    git -C "$ARD_REPO" worktree add --detach "$tmp" "$br" >/dev/null
+    if git -C "$tmp" rebase --onto "$ARD_UPSTREAM" "$ARD_BASE" >/dev/null; then
+        git -C "$tmp" branch -f "$pr" HEAD
+        git -C "$ARD_REPO" worktree remove "$tmp"
+        say "$pr = $(git -C "$ARD_REPO" log --oneline "$ARD_UPSTREAM..$pr" | wc -l) commit(s) on $ARD_UPSTREAM; not pushed"
+    else
+        git -C "$tmp" rebase --abort; git -C "$ARD_REPO" worktree remove --force "$tmp"
+        die "rebase onto $ARD_UPSTREAM conflicts; resolve manually"
+    fi
+}
+
+cmd_drop() {
+    local name=${1:-} force=${2:-}
+    [[ -n "$name" && -d "$ARD_WT/$name" ]] || die "usage: ard drop <worktree-name> [--force]"
+    local br; br=$(branch_of "$ARD_WT/$name")
+    if [[ "$force" == --force ]]; then
+        git -C "$ARD_REPO" worktree remove --force "$ARD_WT/$name"; git -C "$ARD_REPO" branch -D "$br"
+    else
+        git -C "$ARD_REPO" worktree remove "$ARD_WT/$name"; git -C "$ARD_REPO" branch -d "$br"
+    fi
+    say "removed worktree $name and branch $br (evidence kept in $ARD_STATE/evidence)"
+}
+
+cmd_status() {
+    echo "worktrees:"; git -C "$ARD_REPO" worktree list | sed 's/^/  /'
+    if [[ -n "$ARD_TEST_ROOT" && -f "$ARD_TEST_ROOT/deploy-history.tsv" ]]; then
+        echo "test install deployments (latest 5):"; tail -n 5 "$ARD_TEST_ROOT/deploy-history.tsv" | sed 's/^/  /'
+    fi
+    echo "free: $ARD_ROOT $(free_gb "$ARD_ROOT") GB; test root $( [[ -n "$ARD_TEST_ROOT" ]] && free_gb "$(dirname -- "$ARD_TEST_ROOT")") GB"
+    flock -n "$ARD_STATE/heavy.lock" true 2>/dev/null && echo "heavy job: none" || echo "heavy job: RUNNING"
+}
+
+# Interactive run of the test install for visual acceptance (engine directly, no launcher self-update).
+cmd_play_test() {
+    require_test_install
+    local inst; inst=$(test_install)
+    cd -- "$inst"
+    export LD_LIBRARY_PATH="$inst/ArcanumModern/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    (( $# )) || set -- -window -geometry=1280x800
+    exec ./arcanum-modern "$@"
+}
+
+usage() {
+    cat <<'EOF'
+usage: ard <command> [args]
+  preflight                    check tools, config, storage, power, locks
+  bootstrap                    build SDK image, create test install, back up saves
+  task MRV-NNN slug [base]     new branch mrv/MRV-NNN-slug in worktree wt/MRV-NNN-slug
+  build [wt]                   compile in the SDK container (one heavy job at a time)
+  test [wt]                    CI unit/regression tests + native checks
+  package [wt]                 Linux x64 ZIP + package/launcher/runtime checks
+  test-install [--recreate]    copy the game (no saves) to the isolated test install
+  backup-saves                 archive player and test saves to backups/
+  deploy-test [wt]             install the package into the test install (snapshot first)
+  smoke [wt]                   headless start of the test install with the UI self-test
+  rollback [id]                restore the test install from a deployment snapshot
+  review [wt] [base]           independent read-only Codex review of base...HEAD
+  upstream-branch [wt]         pr/<name>: task commits rebased onto upstream (no push)
+  drop <wt> [--force]          remove a task worktree and its branch
+  play-test [args]             run the test install for manual acceptance
+  status                       worktrees, deployments, disk, locks
+EOF
+}
+
+cmd=${1:-}; shift || true
+case "$cmd" in
+    preflight) cmd_preflight ;;
+    bootstrap) cmd_bootstrap ;;
+    task) cmd_task "$@" ;;
+    build) cmd_build "$@" ;;
+    test) cmd_test "$@" ;;
+    package) cmd_package "$@" ;;
+    test-install) cmd_test_install "$@" ;;
+    backup-saves) cmd_backup_saves ;;
+    deploy-test) cmd_deploy_test "$@" ;;
+    smoke) cmd_smoke "$@" ;;
+    rollback) cmd_rollback "$@" ;;
+    review) cmd_review "$@" ;;
+    upstream-branch) cmd_upstream_branch "$@" ;;
+    drop) cmd_drop "$@" ;;
+    play-test) cmd_play_test "$@" ;;
+    status) cmd_status ;;
+    ""|-h|--help|help) usage ;;
+    *) usage; exit 2 ;;
+esac
