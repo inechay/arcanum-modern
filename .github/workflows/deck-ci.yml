@@ -119,3 +119,8 @@ jobs:
           ./arcanum-modern --check-movies
           if ./"Play Arcanum Renaissance.sh" 2> missing-game.txt; then exit 1; fi
           grep -q arcanum1.dat missing-game.txt
+      - name: Check optional HD v1 manifest reader
+        run: |
+          cmake -S source -B build/linux-x64 -DARC_HD_SLICE=ON
+          cmake --build build/linux-x64 --target check-hd-manifest
+          python3 tests/hd_slice/manifest.py build/linux-x64/first_party/tig/check-hd-manifest
