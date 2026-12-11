@@ -1,0 +1,121 @@
+name: Deck CI
+
+# Linux build and test set from release.yml (linux job, without artifact upload),
+# run on pull requests to and pushes of deck/workflow. Needs no game files.
+on:
+  pull_request:
+    branches: [deck/workflow]
+  push:
+    branches: [deck/workflow]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deck-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git python3 binutils unzip \
+            libx11-dev libxext-dev libxrandr-dev libxi-dev libxinerama-dev libxcursor-dev \
+            libasound2-dev libpulse-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libudev-dev
+      - name: Check tactical camera and input handling
+        run: |
+          python3 tests/test_tactical_camera.py
+          python3 tests/test_keyboard_capture.py
+          python3 tests/test_combat_binding.py
+          python3 tests/test_combat_exit.py
+          python3 tests/test_map_route.py
+          python3 tests/test_world_route.py
+          python3 tests/test_crash_report.py
+          python3 tests/test_line_clipping.py
+          python3 tests/test_ce_text.py
+          python3 tests/test_ce_waiting.py
+          python3 tests/test_ce_reaction.py
+          python3 tests/test_ce_spell_cost.py
+          python3 tests/test_ce_running.py
+          python3 tests/test_ce_stun.py
+          python3 tests/test_camera_keys.py
+          python3 tests/test_qol_preferences.py
+          python3 tests/test_tactical_combat.py
+          python3 tests/test_shared_turns.py
+          python3 tests/test_party_combat.py
+          python3 tests/test_hotkey_assignment.py
+          python3 tests/test_party_hotkeys.py
+          python3 tests/test_inventory_transfer_all.py
+          python3 tests/test_combat_music.py
+          python3 tests/test_hud_messages.py
+          python3 tests/test_party_grouping.py
+          python3 tests/test_follower_roster.py
+          python3 tests/test_party_transitions.py
+          python3 tests/test_uap_compat.py
+          python3 tests/test_module_repositories.py
+          python3 tests/test_ui_localization.py
+          python3 tests/test_autosave.py
+          python3 tests/test_ce_animation_preview.py
+          python3 tests/test_combat_diagnostics.py
+          python3 tests/test_ce_portrait.py
+          python3 tests/test_ce_quantity.py
+          python3 tests/test_save_diagnostics.py
+          python3 tests/test_save_rename.py
+          python3 tests/test_auto_level_schemes.py
+          python3 tests/test_sheet_navigation.py
+          python3 tests/test_sheet_labels.py
+          python3 tests/test_map_camera.py
+          python3 tests/test_map_cache_residency.py
+          python3 tests/test_map_fog.py
+          python3 tests/test_map_local_input.py
+          python3 tests/test_map_travel.py
+          python3 tests/test_combat_feedback.py
+          python3 tests/test_floating_health.py
+          python3 tests/test_pathfinding.py
+          python3 tests/test_path_capacity.py
+          python3 tests/test_interaction_path.py
+          python3 tests/test_follow_input.py
+          python3 tests/test_party_distance.py
+          python3 tests/test_dialog_camera.py
+          python3 tests/test_free_camera.py
+          python3 tests/test_map_notes.py
+          python3 tests/test_map_native_notes.py
+          python3 tests/test_map_coordinates.py
+          python3 tests/test_notebook_map_scope.py
+          python3 tests/test_nested_followers.py
+          node tests/test_save_editor.cjs
+      - name: Build and package Linux x64
+        env:
+          ARCANUM_BUILD_DIR: build/linux-x64
+        run: |
+          python3 tests/test_linux_package.py
+          python3 tests/test_house_catalog.py
+          ./build.sh
+          cmake --build build/linux-x64 --target check-name-input check-gamepad check-save-directory
+          (cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/build/linux-x64/check-save-directory")
+          build/linux-x64/check-name-input
+          build/linux-x64/check-gamepad
+          python3 tools/package-linux.py --exe build/linux-x64/arcanum-ce --build-dir build/linux-x64
+          python3 tests/test_linux_package.py dist/ArcanumModern-linux-x64.zip
+          python3 tests/test_dependency_source_packages.py dist/ArcanumModern-linux-x64.zip dist/ArcanumModern-dependency-sources-linux-x64.zip
+          RENAISSANCE_LAUNCHER_PACKAGE="$PWD/dist/ArcanumModern-linux-x64.zip" build/launcher/launcher-tests-linux
+          python3 tests/test_launcher_ui.py build/linux-x64/renaissance-launcher-ui
+      - name: Check extracted runtime
+        run: |
+          mkdir "$RUNNER_TEMP/linux-package"
+          unzip -q dist/ArcanumModern-linux-x64.zip -d "$RUNNER_TEMP/linux-package"
+          cd "$RUNNER_TEMP/linux-package"
+          test -x arcanum-modern
+          test -x "Play Arcanum Renaissance.sh"
+          ldd ./arcanum-modern > dependencies.txt
+          cat dependencies.txt
+          if grep -q 'not found' dependencies.txt; then exit 1; fi
+          ./arcanum-modern --check-movies
+          if ./"Play Arcanum Renaissance.sh" 2> missing-game.txt; then exit 1; fi
+          grep -q arcanum1.dat missing-game.txt
