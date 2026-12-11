@@ -1,6 +1,7 @@
 #include "tig/core.h"
 
 #include "tig/art.h"
+#include "tig/bench_trace.h"
 #include "tig/button.h"
 #include "tig/color.h"
 #include "tig/debug.h"
@@ -141,12 +142,14 @@ void tig_exit(void)
 // 0x51F220
 void tig_ping(void)
 {
+    BENCH_BEGIN(parent, BS_SERVICES);
     tig_timer_now(&tig_ping_timestamp);
 
     tig_mouse_ping();
     tig_message_ping();
     tig_sound_ping();
     tig_art_ping();
+    BENCH_END(parent);
 }
 
 // 0x51F300

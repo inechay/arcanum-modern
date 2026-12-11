@@ -5,9 +5,19 @@
 #include <stdatomic.h>
 static _Atomic uint64_t ticks;
 #define SDL_GetTicksNS() ticks
-#define ARC_BENCH
 #define ARC_BENCH_BUILD "test"
 #include "bench_trace.c"
+#include <tig/tig.h>
+#include "ui/iso.h"
+
+// Exercise the real alternate-route owners with deterministic synthetic children.
+int tig_timer_now(tig_timestamp_t* value) { *value = 0; return TIG_OK; }
+void tig_mouse_ping(void) { ticks += 3; }
+void tig_message_ping(void) { ticks += 7; }
+void tig_sound_ping(void) { ticks += 11; }
+void tig_art_ping(void) { ticks += 13; }
+bool gamelib_draw(void) { BENCH_DO(BS_WORLD, ticks += 5); return true; }
+void intgame_pc_lens_redraw(void) { ticks += 13; }
 
 static void start(const char* path)
 {
@@ -114,6 +124,19 @@ int main(void)
     assert(!b->loop && b->path==BENCH_PATH_MOVIE && !b->work.rects[0] && !b->work.ticks);
     assert(b->work.ns[BS_SCROLL]==3 && b->work.ns[BS_OTHER]==2 && b->work.ns[BS_PRESENT]==2);
     assert(BENCH_PRESENT(BENCH_PATH_MOVIE_END, true) && slot(3)->path==BENCH_PATH_MOVIE_END);
+    bench_stop();
+
+    ticks = 0; start("modal.csv"); bench_loop();
+    BENCH_BEGIN(late, BS_LATE); ticks += 2;
+    tig_ping(); assert(iso_redraw()); // modal/F7, not the top-level main-loop call sites
+    ticks += 3; BENCH_END(late);
+    assert(BENCH_PRESENT(BENCH_PATH_TIG, (ticks += 7, true)));
+    const Record* modal = slot(1);
+    assert(modal->path==BENCH_PATH_TIG && modal->work.ns[BS_SERVICES]==34 && modal->work.ns[BS_ISO]==13);
+    assert(modal->work.ns[BS_WORLD]==5 && modal->work.ns[BS_LATE]==5 && modal->work.ns[BS_PRESENT]==7);
+    uint64_t sum = 0;
+    for (int j=0; j<BS_COUNT; ++j) sum += modal->work.ns[j];
+    assert(sum==64 && sum==modal->ns);
     bench_stop();
 
     // Deterministic lack of a consumer, then slot reuse and row budget.

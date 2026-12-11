@@ -479,11 +479,11 @@ void main_loop(void)
             continue;
         }
         BENCH_END(ui_parent);
-        BENCH_DO(BS_SERVICES, tig_ping());
+        tig_ping();
         gamelib_ping();
         BENCH_DO(BS_AUTOSAVE, modern_autosave_tick());
         BENCH_DO(BS_CAMERA, modern_follow_camera_tick());
-        BENCH_DO(BS_ISO, iso_redraw());
+        iso_redraw();
         BENCH_DO(BS_MAIN, tig_window_display());
 
         // On early return main's bench_leave_loop also ends late input.
