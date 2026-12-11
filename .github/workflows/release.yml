@@ -91,6 +91,8 @@ jobs:
           (cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/build/linux-x64/check-save-directory")
           build/linux-x64/check-name-input
           build/linux-x64/check-gamepad
+          cmake --build build/linux-x64 --target check-classic-ref
+          python3 tests/hd_slice/classic_ref.py build/linux-x64/check-classic-ref
           python3 tools/package-linux.py --exe build/linux-x64/arcanum-ce --build-dir build/linux-x64
           python3 tests/test_linux_package.py dist/ArcanumModern-linux-x64.zip
           python3 tests/test_dependency_source_packages.py dist/ArcanumModern-linux-x64.zip dist/ArcanumModern-dependency-sources-linux-x64.zip
