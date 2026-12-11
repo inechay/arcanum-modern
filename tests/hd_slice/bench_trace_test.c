@@ -53,7 +53,7 @@ int main(void)
     assert(SDL_setenv_unsafe("ARC_BENCH", "1", 1) == 0);
     ticks = UINT32_MAX-1;
     start("trace.csv");
-    assert(s.writer);
+    assert(s.writer && s.sync_mono && s.sync_sdl == ticks);
     bench_present(BENCH_PATH_TIG, true); // before main
     for (int i=0; i<2; ++i) {
         ++ticks;

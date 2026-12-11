@@ -3,6 +3,9 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef __linux__
+#include <time.h>
+#endif
 
 // The producer never waits; published/consumed release ownership of each ring slot.
 // Bound both row count and actual serialized bytes; reserve 2 KiB for metadata.
@@ -25,7 +28,7 @@ static struct {
     Record page[2][PAGE_ROWS];
     SDL_AtomicInt published, consumed, state, io_error;
     uint64_t start, last, loop_seq, loop, present, drops, failures, lost_writes;
-    uint64_t cursor, failed_updates;
+    uint64_t cursor, failed_updates, sync_sdl, sync_mono;
     size_t written;
     enum BenchStage stage, before_present;
     Work work;
@@ -168,8 +171,9 @@ static void drain(void)
 static bool header(bool valid)
 {
     return fprintf(s.file, "# v=2 valid=%d drops=%020" PRIu64 " failed_presents=%020" PRIu64
-            " failed_uploads=%020" PRIu64 " io_error=%d build=%.80s config=%dx%d flags=0x%x clock=SDL_GetTicksNS\n",
-               valid, s.drops + s.lost_writes, s.failures, s.failed_updates, SDL_GetAtomicInt(&s.io_error), ARC_BENCH_BUILD, s.width, s.height, s.flags) > 0;
+            " failed_uploads=%020" PRIu64 " io_error=%d build=%.80s config=%dx%d flags=0x%x clock=SDL_GetTicksNS"
+            " sync_sdl=%020" PRIu64 " sync_mono=%020" PRIu64 "\n",
+               valid, s.drops + s.lost_writes, s.failures, s.failed_updates, SDL_GetAtomicInt(&s.io_error), ARC_BENCH_BUILD, s.width, s.height, s.flags, s.sync_sdl, s.sync_mono) > 0;
 }
 
 static int SDLCALL write_trace(void* unused)
@@ -200,6 +204,18 @@ void bench_start(int width, int height, unsigned flags)
     s.width = width;
     s.height = height;
     s.flags = flags;
+#ifdef __linux__
+    // Pair the observer's CLOCK_MONOTONIC with SDL's process-relative clock.
+    struct timespec mono;
+    uint64_t before = SDL_GetTicksNS();
+    if (clock_gettime(CLOCK_MONOTONIC, &mono) == 0) {
+        uint64_t after = SDL_GetTicksNS();
+        if (after >= before && after - before <= 1000000) {
+            s.sync_sdl = before + (after - before) / 2;
+            s.sync_mono = (uint64_t)mono.tv_sec * 1000000000 + mono.tv_nsec;
+        }
+    }
+#endif
     s.file = fopen(path && *path ? path : "arc-bench.csv", "wbx"); // never overwrite
     if (s.file && header(false) && fputs("ns,loop_id,present_id,path,success,entry_ns,ticks,last_tick_ms,world_rects,world_area,window_rects,window_area,"
         "attempt_bytes,upload_bytes,upload_errors,width,height,pitch,format,world_clean,world_locked,world_drawn,other_ns,ui_ns,services_ns,sim_ns,autosave_ns,camera_ns,iso_ns,"
