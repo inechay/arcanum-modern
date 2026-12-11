@@ -110,8 +110,6 @@ def package(app, build_dir, output):
         shutil.copyfile(ROOT/'source/LICENSE.md', licenses/'arcanum-ce.md')
         shutil.copyfile(ROOT/'resources/aid/LICENSE.txt', licenses/'aid.txt')
         cache = (build_dir/'CMakeCache.txt').read_text()
-        if (hd_license := build_dir/'hd-jansson.LICENSE').is_file():
-            shutil.copyfile(hd_license, licenses/'jansson.txt')
         for name, license_file in [('SDL3', 'LICENSE.txt'), ('SDL3_mixer', 'LICENSE.txt'),
                                    ('fpattern', 'LICENSE'), ('zlib', 'LICENSE')]:
             match = re.search(r'^'+name+r'_SOURCE_DIR:[^=]+=(.+)$', cache, re.M)

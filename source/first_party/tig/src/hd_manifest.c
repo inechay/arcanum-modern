@@ -1,14 +1,16 @@
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include "hd_manifest.h"
 
 #include <SDL3/SDL_stdinc.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/openat2.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #define ALNUM "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -111,10 +113,8 @@ static int index_resources(json_t *index, json_t *doc)
 }
 
 /* Case-insensitive hosts must not silently open a differently spelled component. */
-static int unique_spelling(int parent, const char *name)
+static int unique_spelling(int fd, const char *name)
 {
-    int fd = openat(parent, ".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return 0;
     DIR *dir = fdopendir(fd);
     if (!dir) { close(fd); return 0; }
     struct dirent *e;
@@ -129,26 +129,27 @@ static int unique_spelling(int parent, const char *name)
     return ok;
 }
 
-/* All inputs here are canonical or the literal manifest name. Never reopen by full path. */
+/* Enumeration checks spelling; only the kernel resolves a prefix or file beneath root. */
 static FILE *open_beneath(int root, const char *path)
 {
-    char copy[513], *name = copy, *slash;
-    strcpy(copy, path);
-    int parent = fcntl(root, F_DUPFD_CLOEXEC, 0);
-    while (parent >= 0) {
-        slash = strchr(name, '/');
+    struct open_how how = { .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV };
+    char prefix[513], *name = prefix;
+    strcpy(prefix, path);
+    int fd = openat(root, ".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    while (fd >= 0) {
+        char *slash = strchr(name, '/');
         if (slash) *slash = 0;
-        int fd = unique_spelling(parent, name) ? openat(parent, name, O_RDONLY | O_NOFOLLOW
-            | O_CLOEXEC | O_NONBLOCK | (slash ? O_DIRECTORY : O_NOCTTY)) : -1;
-        close(parent);
-        parent = fd;
+        if (!unique_spelling(fd, name)) return NULL; /* consumes directory fd */
+        how.flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC | (slash ? O_DIRECTORY : O_NOCTTY);
+        fd = syscall(SYS_openat2, root, prefix, &how, sizeof(how));
         if (!slash) break;
+        *slash = '/';
         name = slash + 1;
     }
-    if (parent < 0) return NULL;
+    if (fd < 0) return NULL; /* including an unavailable openat2; no weaker fallback */
     struct stat st;
-    FILE *fp = !fstat(parent, &st) && S_ISREG(st.st_mode) ? fdopen(parent, "rb") : NULL;
-    if (!fp) close(parent);
+    FILE *fp = !fstat(fd, &st) && S_ISREG(st.st_mode) ? fdopen(fd, "rb") : NULL;
+    if (!fp) close(fd);
     return fp;
 }
 
