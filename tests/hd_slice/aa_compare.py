@@ -39,11 +39,18 @@ class Comparison(unittest.TestCase):
             route = root/"route.json"
             expected = {k:"private target" for k,_ in aa.cues("dialogue")}
             cfg = dict(scene="dialogue",logical="1720x720",entry="short",expected=expected,
-                       tolerance_ms=500,fixed_hz=100,settings_sha256="0"*64)
+                       tolerance_ms=500,fixed_hz=50,settings_sha256="0"*64)
             route.write_text(json.dumps(cfg))
             cols = "ns loop_id present_id path success upload_bytes".split()
             cols += [s+"_ns" for s in "other ui services sim autosave camera iso main_display late world window scroll move upload final present".split()]
-            dirs = []
+            start, end, step = 31*NS, 91*NS, NS//50
+            def timeline(times, double=0):
+                rows = [",".join(cols), "0,1,0,0,-1," + ",".join([""]*17)]
+                for i,t in enumerate(times,1):
+                    rows.append(f"{t},1,{i},2,1,12,{step},{double}," + ",".join(["0"]*14))
+                return "\n".join(rows)+"\n"
+            times = range(start-step, end+step+1, step)
+            body, dirs = timeline(times), []
             for n in range(10):
                 folder=root/str(n); folder.mkdir(); dirs.append(folder)
                 off=100+n; receipt=dict(mode="manual",route=aa.digest(route),binary="1"*64,settings="0"*64,
@@ -51,20 +58,27 @@ class Comparison(unittest.TestCase):
                     manifest=aa.digest(aa.MANIFEST))
                 (folder/"markers.json").write_text(json.dumps(receipt))
                 header=f"# v=2 valid=1 drops=0 failed_presents=0 failed_uploads=0 io_error=0 build=test config=1720x720 flags=0 clock=SDL_GetTicksNS sync_sdl=1 sync_mono={off+1}\n"
-                body = ",".join(cols)+"\n"
-                for i,(t,path) in enumerate([(0,0),(31,2),(32,2),(33,3),(88,2),(91,2),(92,2)]):
-                    body += f"{t*NS},1,{i},{path},{1 if i else -1},"+",".join(["12"]+["0"]*16)+"\n"
                 trace=folder/"trace.csv"; trace.write_text(header+body+"# end\n")
             result = aa.compare(route,dirs,2)
-            self.assertEqual((result["runs"][0]["n"],result["runs"][0]["p99_ms"]), (2,3000))
+            row=result["runs"][0]
+            self.assertEqual((row["n"],row["seconds"],row["fps"],row["p99_ms"],row["missed_slots"]), (3000,60,50,20,0))
+            self.assertEqual((row["all_paths_longest_gap_ms"],row["selected_unmeasured_ms"]), (20,0))
             self.assertEqual(result["summary"]["p99_ms"]["max_abs_paired_noise"], 0)
             self.assertNotIn("private target",json.dumps(result))
-            with self.assertRaises(ValueError):
-                aa.compare(route,dirs[:-1]+dirs[:1],2)
-            for bad in [header.replace("drops=0","drops=1")+body+"# end\n", header+body]:
-                trace.write_text(bad)
-                with self.assertRaises(ValueError):
+            trace.write_text(header+timeline(t+5_000_000 for t in times)+"# end\n")
+            clipped = aa.run(folder,route,cfg,2)[-1]
+            self.assertEqual((clipped["n"],clipped["longest_clipped_edge_ms"],clipped["selected_unmeasured_ms"]), (2999,15,20))
+            for raw, reason in [(header.replace("drops=0","drops=1")+body+"# end\n","saturated"), (header+body,"unsealed"),
+                    (header+timeline(times,step)+"# end\n","exclusive"),
+                    (header+timeline([start-step,start,start+step,end+step])+"# end\n","boundary"),
+                    (header+timeline([start-step,end-step,end,end+step])+"# end\n","boundary")]:
+                trace.write_text(raw)
+                with self.assertRaisesRegex(ValueError,reason):
                     aa.run(folder,route,cfg,2)
+            trace.write_text((dirs[0]/"trace.csv").read_text().replace(" drops=","  drops="))
+            (folder/"markers.json").write_text(json.dumps(json.loads((dirs[0]/"markers.json").read_text()), indent=2))
+            with self.assertRaisesRegex(ValueError, "not independent"):
+                aa.compare(route,dirs,2)
             receipt["observations"][0][2]="wrong hit"
             with self.assertRaises(ValueError):
                 aa.checkpoints(cfg,receipt,0)

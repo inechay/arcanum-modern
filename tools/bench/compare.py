@@ -1,6 +1,5 @@
 """Manual checkpoint driver and same-build A/A comparison (no game input injection)."""
 import argparse
-import csv
 import hashlib
 import json
 import math
@@ -122,17 +121,16 @@ def run(folder, route_path, route, selected):
                 int(h["sync_mono"]) > 0, "wrong geometry or missing clock bridge")
         marks = checkpoints(route, r, int(h["sync_sdl"])-int(h["sync_mono"]))
         start, end = min(marks.values()), max(marks.values())
-        col = next(csv.reader([f.readline()]))
+        col = f.readline().rstrip().split(",")
         ix = {k: col.index(k) for k in ("ns", "loop_id", "present_id", "path", "success", "upload_bytes")}
         stages = {k+"_ns": col.index(k+"_ns") for k in
                   "other ui services sim autosave camera iso main_display late world window scroll move upload final present".split()}
         intervals, walls = [], {k: [] for k in stages}
-        observed_scroll = False
+        observed_scroll = left = right = False
         previous = stream = first = last = None
-        payload = longest = serial = loop = 0
-        for line in f:
-            if line == "# end\n":
-                break
+        payload = longest = edge = serial = loop = 0
+        for line in iter(f.readline, "# end\n"):
+            require(line, "unsealed trace")
             row = line.rstrip("\n").split(",")
             require(len(row) == len(col), "torn row")
             ns, lid, pid, path, ok = (int(row[ix[k]]) for k in ("ns","loop_id","present_id","path","success"))
@@ -146,49 +144,52 @@ def run(folder, route_path, route, selected):
                 continue
             require(pid == serial+1 and path in range(1,6) and ok == 1 and lid in (0, loop), "invalid present")
             serial = pid
-            if not start <= ns <= end:
-                continue
-            observed_scroll |= lid > 0 and int(row[stages["scroll_ns"]]) > 0
-            if previous is not None:
-                gap = ns-previous
-                longest = max(longest, gap)
-                if stream == path == selected:
-                    intervals.append(gap)
+            left |= ns <= start
+            right |= ns >= end
+            if start <= ns <= end:
+                observed_scroll |= lid > 0 and int(row[stages["scroll_ns"]]) > 0
+            if previous is not None and ns > start and previous < end:
+                overlap = min(ns, end)-max(previous, start)
+                longest = max(longest, overlap)
+                if previous < start or ns > end:
+                    edge = max(edge, overlap)
+                elif stream == path == selected:
+                    intervals.append(overlap)
                     amount = int(row[ix["upload_bytes"]])
                     require(amount >= 0, "negative payload")
                     payload += amount
-                    for k, i in stages.items():
-                        duration = int(row[i])
-                        require(0 <= duration <= gap, "invalid stage duration")
+                    parts = {k:int(row[i]) for k,i in stages.items()}
+                    require(min(parts.values()) >= 0 and sum(parts.values()) <= overlap, "impossible exclusive work")
+                    for k, duration in parts.items():
                         walls[k].append(duration)
             previous, stream = ns, path
-        else:
-            raise ValueError("unsealed trace")
         require(not f.read(1) and first is not None and start-first >= PLAN["settle_s"]*NS and
                 end <= last, "missing warmup, measurement boundary, or bad footer")
+    require(left and right, "no successful returns bracketing window")
+    require(edge <= NS/20, f"censored boundary stall: {edge/1e6:.3f} ms inside window; rerun")
     require(route["scene"] != "pan" or observed_scroll, "pan has no observed in-loop scroll work")
     require(intervals and sum(intervals) > 0, "no measurable same-path interval")
     data = metrics(intervals, route["fixed_hz"])
     data.update(upload_MB_s=payload/data["seconds"]/1e6, bytes_per_flip=payload/len(intervals),
-                all_paths_longest_gap_ms=longest/1e6)
+                all_paths_longest_gap_ms=longest/1e6, longest_clipped_edge_ms=edge/1e6,
+                selected_unmeasured_ms=(end-start-sum(intervals))/1e6)
     if route["scene"] == "transition":
         data["observer_input_to_interactive_ms"] = (marks["1:interactive"]-marks["1:accepted"])/1e6
     for k, values in walls.items():
         values.sort()
         data.update({k[:-3]+f"_p{q}_ms": quantile(values,q)/1e6 for q in (95,99)})
-    return (r["binary"], h["build"], h["flags"]), digest(trace), digest(receipt_path), data
+    return (r["binary"], h["build"], h["flags"]), int(h["sync_mono"]), digest(trace), digest(receipt_path), data
 
 
 def compare(route_path, folders, selected):
     route = calibration(route_path)
     require(len(folders) == 2*PLAN["pairs"] and selected in (1,2), "need five ordered pairs and TIG/main path")
     rows = [run(folder, route_path, route, selected) for folder in folders]
-    require(len({x[0] for x in rows}) == 1 and len({x[1] for x in rows}) == len(rows) and
-            len({x[2] for x in rows}) == len(rows), "not independent matched same-build replicates")
+    require(len({x[0] for x in rows}) == 1 and all(len({row[k] for row in rows}) == len(rows) for k in (1,2,3)), "not independent matched same-build replicates")
     table = [{"pair": i//2+1, "side": "AB"[i%2], "trace_sha256": tr, "markers_sha256": rc, **data}
-             for i, (_,tr,rc,data) in enumerate(rows)]
+             for i, (_,_,tr,rc,data) in enumerate(rows)]
     summary = {}
-    for name in rows[0][3]:
+    for name in rows[0][-1]:
         a, b = [[r[name] for r in table[s::2]] for s in (0,1)]
         if None in a+b:
             summary[name] = None
