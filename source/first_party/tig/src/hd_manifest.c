@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "hd_manifest.h"
+#include "hd_provenance.h"
 
 #include <SDL3/SDL_stdinc.h>
 #include <dirent.h>
@@ -120,7 +121,9 @@ static int unique_spelling(int fd, const char *name)
     struct dirent *e;
     int found = 0;
     errno = 0;
+    size_t remaining = HD_MAX_PROVENANCE_ENTRIES;
     while ((e = readdir(dir))) {
+        if (!remaining--) { found=0; break; }
         if (!strcmp(e->d_name, name)) found = 1;
         else if (!SDL_strcasecmp(e->d_name, name)) { found = 0; break; }
     }
@@ -151,6 +154,22 @@ static FILE *open_beneath(int root, const char *path)
     FILE *fp = !fstat(fd, &st) && S_ISREG(st.st_mode) ? fdopen(fd, "rb") : NULL;
     if (!fp) close(fd);
     return fp;
+}
+
+/* Recheck spelling and file identity beneath the actual winning loose root. */
+bool hd_loose_unique(char *resolved, const char *logical, FILE *winner)
+{
+    size_t n=strlen(resolved), k=strlen(logical);
+    if (n<=k || resolved[n-k-1]!='/' || SDL_strcasecmp(resolved+n-k,logical)) return false;
+    resolved[n-k-1]=0;
+    int root=open(resolved,O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    if (root<0) return false;
+    FILE *proof=open_beneath(root,resolved+n-k);
+    close(root);
+    struct stat a,b;
+    bool ok=proof && !fstat(fileno(proof),&a) && !fstat(fileno(winner),&b) && a.st_dev==b.st_dev && a.st_ino==b.st_ino;
+    if (proof) fclose(proof);
+    return ok;
 }
 
 FILE *hd_manifest_open_image(const HdManifest *pack, const char *path)
