@@ -249,8 +249,8 @@ char* background_description_get_name(int num)
     if (text == NULL) text = "";
     snprintf(background_description_name, BACKGROUND_NAME_LENGTH, "%s", text);
 
-    // Find the newline to terminate the name.
-    pch = strchr(background_description_name, '\n');
+    // Exclude the line ending from the display name for both LF and CRLF records.
+    pch = strpbrk(background_description_name, "\r\n");
     if (pch != NULL) {
         *pch = '\0';
     } else {

@@ -556,7 +556,7 @@ static const ModernAidEntry modern_aid_entries[] = {
     {15153, "Rideau de feu de 3×3 pendant 10 s ; blesse tout le monde. [Fabrication]", "3x3 fire curtain for 10 sec., damages everyone [Crafting]"},
     {15154, "[Fabrication: @t4@] Revolver démonté.", "[Crafting: @t4@] Revolver stripped down to parts."},
     {15155, "[Fabrication: @t6@] Plaque solide en alliage d'acier.", "[Crafting: @t6@] Sturdy plate of a steel alloy."},
-    {15159, "Lance un sort aléatoire ; 30% de chances de vous prendre pour cible.", "Casts any random spell:30% chance you will be the target"},
+    {15159, "Lance un sort aléatoire ; 30% de chances de vous prendre pour cible.", "Casts a random spell. Chance of targeting you: 30%"},
     {15160, "[Fabrication: Quête][Valeur]", "[Crafting: Quest][Valuable]"},
     {15161, "Inflige aux cibles 10 points de dégâts de fatigue plus leur fatigue actuelle.", "Deals @i44@:10+CurrentFT to the targets"},
     {15162, "Fait fuir les cibles vivantes.", "Makes living targets flee"},

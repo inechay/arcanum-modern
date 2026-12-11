@@ -1736,7 +1736,7 @@ static int text_paragraph(int font,float line_height,const char* text,SDL_FRect 
         if(!*text) break;
         const char *start=text,*scan=text,*space=NULL;
         float width=0;char line[1024];
-        while(*scan && *scan!='\n') {
+        while(*scan && *scan!='\n' && *scan!='\r') {
             const char* before=scan;int c=codepoint(&scan);
             float next=fonts[font].glyphs[glyph_index(c)].xadvance/fonts[font].density;
             if((width+next>rect.w || scan-start>1000) && before>start) {scan=space && space>start ? space : before;break;}
@@ -1750,6 +1750,7 @@ static int text_paragraph(int font,float line_height,const char* text,SDL_FRect 
             text_draw(font,line,x,rect.y+(row-offset)*line_height,color);
         }
         row++;text=scan;
+        if(*text=='\r') text++;
         if(*text=='\n') text++;
     }
     return row;

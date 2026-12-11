@@ -10,6 +10,7 @@ source = (root / 'source/src/ui/modern_sheet.inc').read_text()
 start = source.index('static void sheet_tab(')
 sheet = source[start:source.index('\n}', start) + 2]
 source = (root / 'source/src/ui/modern_ui.c').read_text()
+glyphs = source[source.index('#define GLYPH_FIRST'):source.index('#define FONT_COUNT')]
 start = source.index('static int codepoint(')
 decoder = source[start:source.index('\n}', start) + 2]
 source = (root / 'source/src/ui/modern_button_text.inc').read_text()
@@ -20,8 +21,7 @@ code = r'''
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
-#define GLYPH_FIRST 32
-#define GLYPH_COUNT 352
+''' + glyphs + r'''
 #define BUTTON_FONT 0
 typedef struct {float x,y,w,h;} SDL_FRect;
 typedef struct {unsigned char r,g,b,a;} SDL_Color;
@@ -66,6 +66,8 @@ int main(void)
   assert(button_action==78&&!button_active&&last.count==2);
   sheet_tab((SDL_FRect){20,30,125,42},79,"Arcane",false);
   assert(last.count==1&&!last.shortened&&!strcmp(last.lines[0],"Arcane"));
+  sheet_tab((SDL_FRect){20,30,125,42},80,"Навыки",true);
+  assert(button_action==80&&button_active&&last.count==1&&!last.shortened&&!strcmp(last.lines[0],"Навыки"));
   ButtonTextLayout l=button_text_layout(0,"ÉéÉéÉéÉéÉéÉéÉéÉéÉéÉéÉé",65,36);
   assert(l.shortened&&l.count==1&&strstr(l.lines[0],"...")&&l.ink[0].w<=65);
   const unsigned char* p=(const unsigned char*)l.lines[0];

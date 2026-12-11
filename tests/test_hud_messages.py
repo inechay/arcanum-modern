@@ -6,7 +6,9 @@ root=Path(__file__).resolve().parents[1]
 ui=(root/'source/src/ui/modern_ui.c').read_text()
 bottom=(root/'source/src/ui/modern_bottom_bar.inc').read_text()
 wrap=ui[ui.index('/* Wrap at Unicode character boundaries'):ui.index('\nstatic void description_panel(')]
-decode=ui[ui.index('static int codepoint('):ui.index('/* Game strings are Windows-1252;')]
+glyphs=ui[ui.index('#define GLYPH_FIRST'):ui.index('#define FONT_COUNT')]
+start=ui.index('static int codepoint(')
+decode=ui[start:ui.index('\n}',start)+2]
 bar=(bottom[bottom.index('#define BOTTOM_BAR_WIDTH'):bottom.index('\nstatic void bottom_bar_load(')]
     +bottom[bottom.index('\nstatic SDL_FRect bottom_bar_rect('):bottom.index('\n/* Counters must never truncate')])
 message=ui[ui.index('static bool hud_message_visible('):ui.index('#include "modern_top_bar.inc"')]
@@ -20,8 +22,7 @@ code=r'''
 #include <math.h>
 #define SDL_max(a,b) ((a)>(b)?(a):(b))
 static int text_scale=100;
-#define GLYPH_FIRST 32
-#define GLYPH_COUNT 352
+''' + glyphs + r'''
 typedef struct {float x,y,w,h;} SDL_FRect;
 typedef struct {unsigned char r,g,b,a;} SDL_Color;
 static struct {struct {float xadvance;} glyphs[GLYPH_COUNT];float density;} fonts[2];
@@ -29,6 +30,7 @@ static char drawn[32768];
 static float text_measure(int font,const char* s){(void)font;return strlen(s)*8;}
 static void text_draw(int font,const char* s,float x,float y,SDL_Color c){
  (void)font;(void)x;(void)y;(void)c;
+ assert(!strchr(s,'\r'));
  strcat(drawn,s);
 }
 
@@ -43,7 +45,7 @@ static void outline(SDL_FRect r,SDL_Color c){(void)r;(void)c;}
 static void hud_panel(SDL_FRect r){fill(r,MUTED);outline(r,MUTED);}
 ''' + line_height + '\n' + decode + wrap + bar + message + r'''
 
-static void compact(const char* src,char* dst){while(*src){if(*src!=' '&&*src!='\n')*dst++=*src;src++;}*dst=0;}
+static void compact(const char* src,char* dst){while(*src){if(*src!=' '&&*src!='\n'&&*src!='\r')*dst++=*src;src++;}*dst=0;}
 static void check(const char* text){
  strcpy(message_text,text);drawn[0]=0;
  draw_hud_message();
@@ -60,6 +62,10 @@ int main(void){
  for(int i=0;i<8;i++)strcat(long_text,"Description complète : forêt, débris et mystérieuse inscription. ");
  strcpy(message_text,long_text);assert(hud_message_expanded());
  for(int w=1200;w<=1600;w+=400){canvas_w=w;check(long_text);}
+ strcpy(message_text,"");
+ for(int i=0;i<8;i++)strcat(message_text,"Ёмкое описание: лес, обломки и загадочная надпись № 7. ");
+ char russian[1024];snprintf(russian,sizeof(russian),"Здоровье\r\n%.950s",message_text);check(russian);
+ strcpy(message_text,long_text);
  now=3999;assert(hud_message_expanded());
  now=4000;assert(!hud_message_expanded() && !hud_message_visible());
  strcpy(message_text,"Short message");assert(hud_message_visible());

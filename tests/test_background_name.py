@@ -22,6 +22,7 @@ IMPLEMENTATION
 int main(void){
  record=NULL;assert(!strcmp(background_description_get_name(9999),""));
  record="Name\nDescription";assert(!strcmp(background_description_get_name(1001),"Name"));
+ record="Мэрвин\r\nОписание";assert(!strcmp(background_description_get_name(1039),"Мэрвин"));
  record="12345678901234567890123456789012345678901234567890";
  memset(storage,'X',sizeof(storage));background_description_get_name(1002);
  assert(storage[31]==0 && strlen(storage)==31);
