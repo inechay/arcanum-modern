@@ -50,6 +50,7 @@ jobs:
           python3 tests/test_uap_compat.py
           python3 tests/test_module_repositories.py
           python3 tests/test_ui_localization.py
+          python3 tests/test_localization_baseline.py
           python3 tests/test_autosave.py
           python3 tests/test_ce_animation_preview.py
           python3 tests/test_combat_diagnostics.py
