@@ -1,0 +1,10 @@
+{
+  "version": 1, "logical": ["1280x800", "1720x720", "3440x1440"], "pairs": 5, "settle_s": 30, "soak_s": 1800,
+  "scenes": {
+    "dialogue": [1, 60, [[0,"start-neutral-dialogue"],[60,"end-unchanged"]]],
+    "pan": [5, 12, [[0,"east"],[4,"diagonal"],[8,"return"]]],
+    "roof-hover": [6, 10, [[0,"cross"],[2,"visible-hit"],[4,"occluded-hit"],[6,"cross-back"],[8,"neutral-hit"]]],
+    "combat": [1, 60, [[0,"select"],[null,"move"],[null,"attack"],[null,"end-turn"],[null,"response"]]],
+    "transition": [1, 0, [[0,"pre-entry"],[5,"accepted"],[null,"open-begin"],[null,"open-end"],[null,"first-world"],[null,"interactive"],[null,"end"]]]
+  }
+}
