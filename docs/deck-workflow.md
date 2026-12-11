@@ -69,7 +69,7 @@ ard drop MRV-123-short-slug        # after merge or abandonment
 | `package` | `dist/ArcanumModern-linux-x64.zip`, package/source/launcher tests, runtime `ldd` and `--check-movies`, SHA-256 |
 | `deploy-test` | Backs up saves, snapshots every file it will replace, extracts the ZIP into the test install, records the deployment |
 | `smoke` | Starts the deployed engine under Xvfb on real game data with `ARCANUM_UI_SELFTEST=1`; passes on `MODERN UI TEST PASS` |
-| `review` | `codex exec -s read-only review --base deck/workflow`; findings with severity, file:line and verdict |
+| `review` | `codex exec -s read-only` on `git diff base...HEAD` (default base `deck/workflow`); findings with severity, file:line and verdict |
 | `rollback` | Restores the latest (or given) deployment, removes files it added, verifies hashes |
 
 `ard smoke` proves that the engine starts and its interface initializes on the game

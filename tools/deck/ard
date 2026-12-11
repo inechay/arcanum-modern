@@ -380,20 +380,24 @@ exit $status' 2>&1 | tee "$log"
     assert_game_untouched "$before"
 }
 
-# Independent read-only review of the branch diff by Codex CLI. Codex config is not modified.
+# Independent read-only review of base...HEAD by Codex CLI (codex exec -s read-only). Codex config is not modified.
 cmd_review() {
     local wt; wt=$(worktree "${1:-}")
     local base=${2:-$ARD_BASE}
     local ev out; ev=$(evidence_dir "$wt"); out=$ev/$STAMP-codex-review.md
     git -C "$wt" diff --quiet || die "commit the change before review"
     local prompt
-    prompt="Independent reviewer for branch $(branch_of "$wt") against $base in Arcanum Renaissance.
-Follow AGENTS.md. Review only the diff $base...HEAD for correctness, regressions, safety and scope.
+    git -C "$wt" rev-parse --verify --quiet "$base" >/dev/null || die "unknown base: $base"
+    prompt="You are the independent code reviewer for branch $(branch_of "$wt") of Arcanum Renaissance.
+Do not modify files. Follow AGENTS.md. Inspect the change with 'git diff $base...HEAD' and
+'git log $base..HEAD', reading surrounding code as needed. Review only that change for
+correctness, regressions, safety and scope.
 Build, test, package, deploy and smoke logs for this branch are in $ev (read them; do not rerun heavy jobs).
 Report each finding with severity (blocker/major/minor/nit), file:line, reproduction or reasoning, and a
 recommended change. End with a verdict line: 'VERDICT: approve' or 'VERDICT: changes requested'."
     say "codex review (read-only sandbox) -> $out"
-    codex exec -s read-only -C "$wt" -o "$out" review --base "$base" "$prompt" 2>&1 | tee "$ev/$STAMP-codex-review.log" >/dev/null
+    codex exec -s read-only -C "$wt" -o "$out" "$prompt" > "$ev/$STAMP-codex-review.log" 2>&1 \
+        || die "codex failed; see $ev/$STAMP-codex-review.log"
     cat "$out"
 }
 
