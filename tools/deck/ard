@@ -396,7 +396,7 @@ Build, test, package, deploy and smoke logs for this branch are in $ev (read the
 Report each finding with severity (blocker/major/minor/nit), file:line, reproduction or reasoning, and a
 recommended change. End with a verdict line: 'VERDICT: approve' or 'VERDICT: changes requested'."
     say "codex review (read-only sandbox) -> $out"
-    codex exec -s read-only -C "$wt" -o "$out" "$prompt" > "$ev/$STAMP-codex-review.log" 2>&1 \
+    codex exec -s read-only -C "$wt" -o "$out" "$prompt" < /dev/null > "$ev/$STAMP-codex-review.log" 2>&1 \
         || die "codex failed; see $ev/$STAMP-codex-review.log"
     cat "$out"
 }
