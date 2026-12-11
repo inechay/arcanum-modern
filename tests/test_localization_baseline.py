@@ -60,7 +60,9 @@ def check(tmp):
     for scope, value in [('global', 'Глобус-Ё'), ('module', 'Модуль-ё')]:
         subprocess.run([exe, 'mes', tree / PACK / scope / 'mes/probe.mes', value.encode('cp1251')], check=True)
     subprocess.run([exe, 'dlg', tree / PACK / 'module/dlg/00401probe.dlg'], check=True)
-    rows = (tree / PACK / 'interface.tsv').read_bytes().decode('utf-8').splitlines()
+    lines = (tree / PACK / 'interface.tsv').read_bytes().splitlines(keepends=True)
+    assert lines and all(line.endswith(b'\r\n') for line in lines), 'synthetic TSV must use CRLF on every line'
+    rows = [line[:-2].decode('utf-8') for line in lines]
     assert [r.split('\t') for r in rows if r and not r.startswith('#')] == [['Probe %d', 'Проба ё %d']]
     print('PASS: no-pack EN/FR/other; two scoped legacy MES files, NPC/PC DLG and UTF-8 TSV fixtures')
 
