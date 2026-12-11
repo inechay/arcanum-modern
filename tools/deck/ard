@@ -365,7 +365,7 @@ set -u
 Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 & export DISPLAY=:99
 for i in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep .2; done
 env SDL_AUDIO_DRIVER=dummy SDL_RENDER_DRIVER=software ARCANUM_UI_SELFTEST=1 LD_LIBRARY_PATH=/game/ArcanumModern/lib \
-    ./arcanum-modern -window -geometry=1280x800 > /tmp/smoke.log 2>&1 & pid=$!
+    ./arcanum-modern --renaissance-launcher -window -geometry=1280x800 > /tmp/smoke.log 2>&1 & pid=$!
 status=1
 for i in $(seq $((SMOKE_TIMEOUT*2))); do
     if grep -q "MODERN UI TEST PASS" /tmp/smoke.log; then status=0; break; fi
@@ -442,7 +442,7 @@ cmd_play_test() {
     cd -- "$inst"
     export LD_LIBRARY_PATH="$inst/ArcanumModern/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     (( $# )) || set -- -window -geometry=1280x800
-    exec ./arcanum-modern "$@"
+    exec ./arcanum-modern --renaissance-launcher "$@"
 }
 
 usage() {

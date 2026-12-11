@@ -90,7 +90,7 @@ Stop a running step with Ctrl+C; `podman ps` lists running SDK containers (`podm
 
 One heavy job at a time (`state/heavy.lock`). Containers are limited to 6 CPUs and 8 GB
 RAM, builds to 4 parallel jobs (`ARD_CPUS`, `ARD_MEMORY`, `ARD_JOBS`). `ard preflight`
-reports free space, AC power and lock state. A clean build takes about 600 MB per
+reports free space, AC power and lock state. A clean build takes about 1.4 GB per
 worktree; remove finished worktrees with `ard drop`.
 
 ## Marvin
