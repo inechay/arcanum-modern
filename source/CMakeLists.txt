@@ -446,6 +446,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_include_directories(check-classic-ref PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
         src first_party/tig/src first_party/tig/include)
     target_link_libraries(check-classic-ref PRIVATE SDL3::SDL3 m)
+    if(ARC_HD_SLICE)
+        target_link_libraries(check-classic-ref PRIVATE tig jansson)
+        target_link_options(check-classic-ref PRIVATE -Wl,--wrap=SDL_malloc)
+    endif()
     if(ARC_BENCH)
         target_link_libraries(check-classic-ref PRIVATE tig)
         add_executable(check-bench-trace EXCLUDE_FROM_ALL "${oracle}/bench_trace_test.c"
