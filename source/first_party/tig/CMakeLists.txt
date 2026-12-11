@@ -96,6 +96,17 @@ add_library(tig STATIC
 # Derive settings from common library.
 target_link_libraries(tig PUBLIC tig_common)
 
+option(ARC_BENCH "Build the opt-in frame trace recorder" OFF)
+if(ARC_BENCH)
+    execute_process(COMMAND git describe --always --dirty --abbrev=12 --exclude "*" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE revision OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(NOT revision)
+        set(revision unknown)
+    endif()
+    target_sources(tig PRIVATE src/bench_trace.c)
+    target_compile_definitions(tig PUBLIC ARC_BENCH PRIVATE "ARC_BENCH_BUILD=\"${revision}/$<CONFIG>\"")
+endif()
+
 # Turn on strict mode (but only for the library itself, hence PRIVATE).
 if(MSVC)
     target_compile_options(tig PRIVATE /W4)

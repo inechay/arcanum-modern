@@ -2,6 +2,7 @@
 #include "game/anim_private.h"
 #include "game/sector.h"
 #include "tig/palette.h"
+#include "tig/bench_trace.h"
 #include "classic_types.inc"
 #include "rect.c"
 #include "color.c"
@@ -143,9 +144,11 @@ int main(int argc, char** argv) {
     windows[0]=(TigWindow){.frame=stru_610388,.video_buffer=&world};
     windows[1]=(TigWindow){.frame={0,3,2,1},.video_buffer=&panel};
     tig_window_dirty_rects=tig_rect_node_create(); CHECK(tig_window_dirty_rects); tig_window_dirty_rects->rect=stru_610388;
+    bench_start(WIDTH,HEIGHT,0); bench_loop();
     cursor_overlay=cursor;
     GameDrawInfo draw={0}; gamelib_draw_game(&draw); rgb("W",world.surface);
     CHECK(tig_window_display()==TIG_OK);
+    bench_leave_loop(); bench_stop();
     ObjectNode actor={ACTOR,NULL},wall={WALL,&actor}; sector.objects.heads[0]=&wall;
     static const int points[][2]={{2,1},{2,2},{3,2},{5,0},{3,1}};
     for (int i=0;i<5;i++) {
