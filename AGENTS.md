@@ -138,9 +138,10 @@ Applies to the local Steam Deck workspace (`tools/deck/`); full procedure in
   and limits container CPUs and memory. Check `ard preflight` before long runs.
 - No `sudo`, no disabling SteamOS read-only mode, no sandbox or approval bypass, no
   credentials in Git. Machine paths live in `~/.config/arcanum-dev/env`.
-- Do not push to upstream or open upstream PRs without Ilya's agreement on direction.
-  `ard upstream-branch` prepares `pr/<name>` with only the task commits; push it to the
-  `fork` remote only when asked. Never merge.
+- Work lives in the fork (`fork` remote, Ilya's decision 2026-12-11): push task branches
+  there; they may build on the fork's open PR branches. Do not push to upstream or open
+  upstream PRs without Ilya's agreement on direction; `ard upstream-branch` prepares
+  `pr/<name>` with only the task commits. Never merge.
 - A task is done when: card criteria are met; `ard test` passes; the package deploys,
   passes `ard smoke` and rolls back; Codex review has no open blocker or major finding;
   results and evidence are attached to the card.

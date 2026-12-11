@@ -8,7 +8,7 @@ describes the setup and commands. Everything runs as the `deck` user without `su
 
 | Role | Does | Does not |
 | --- | --- | --- |
-| Claude Code CLI | Implements assigned Marvin cards in a task worktree, runs `ard` steps | Push, merge or deploy outside the test install without approval |
+| Claude Code CLI | Implements assigned Marvin cards in a task worktree, runs `ard` steps, pushes task branches to the fork | Push to upstream, merge or deploy outside the test install without approval |
 | Codex CLI | Reviews `base...HEAD` read-only (`ard review`); implements only cards assigned to it | Edit the worktree Claude is using |
 | ChatGPT | Research, architecture and specifications on Marvin cards | Run local commands |
 | Ilya | Account authorization, approvals, visual/gameplay acceptance on the docked Deck | — |
@@ -80,11 +80,12 @@ docked Deck.
 
 | Automated locally | Needs Ilya |
 | --- | --- |
-| Worktrees, build, tests, packaging, test install deployment, smoke, rollback, save backups, Codex review, evidence logs | Account logins (Claude, Codex, `gh`), `sudo` commands, visual/gameplay acceptance, pushing to the fork, any upstream PR, closing Marvin cards |
+| Worktrees, build, tests, packaging, test install deployment, smoke, rollback, save backups, Codex review, evidence logs | Account logins (Claude, Codex, `gh`), `sudo` commands, visual/gameplay acceptance, any upstream PR, closing Marvin cards |
 
 There is no unattended polling: an agent runs the loop when asked to work on a card.
 Stop a running step with Ctrl+C; `podman ps` lists running SDK containers (`podman stop
-<id>`). No step publishes, pushes or merges.
+<id>`). No `ard` step publishes, pushes or merges; task branches are pushed to the fork
+explicitly.
 
 ## Resources
 
