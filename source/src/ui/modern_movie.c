@@ -1,3 +1,4 @@
+#include <tig/bench_trace.h>
 #include "ui/modern_movie.h"
 #include "ui/modern_ui.h"
 #include "ui/modern_gamepad.h"
@@ -129,7 +130,7 @@ static bool movie_video(Movie* movie, AVFrame* frame)
     SDL_SetRenderDrawColor(movie->renderer, 0, 0, 0, 255);
     SDL_RenderClear(movie->renderer);
     if (!SDL_RenderTexture(movie->renderer, movie->texture, NULL, NULL)
-        || !SDL_RenderPresent(movie->renderer)) return false;
+        || !BENCH_PRESENT(BENCH_PATH_MOVIE, SDL_RenderPresent(movie->renderer))) return false;
     if (!movie->started) {
         movie->start = SDL_GetTicksNS();
         movie->started = true;
@@ -217,7 +218,7 @@ static int movie_play(const char* path, TigMovieFlags flags, int sound_track)
     if (movie_quit) tig_message_post_quit(0);
     if (!(flags & TIG_MOVIE_NO_FINAL_FLIP)) {
         SDL_SetRenderDrawColor(movie.renderer, 0, 0, 0, 255);
-        SDL_RenderClear(movie.renderer); SDL_RenderPresent(movie.renderer);
+        SDL_RenderClear(movie.renderer); BENCH_PRESENT(BENCH_PATH_MOVIE_END, SDL_RenderPresent(movie.renderer));
     }
     if (flags & TIG_MOVIE_FADE_OUT) tig_video_fade(0, 0, 0, 0);
     SDL_SetRenderLogicalPresentation(movie.renderer, old_width, old_height, old_mode);

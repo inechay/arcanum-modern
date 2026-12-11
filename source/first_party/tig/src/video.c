@@ -265,7 +265,11 @@ void tig_video_set_overlay(void (*draw)(SDL_Renderer*))
 // 0x51F8F0
 int tig_video_flip(void)
 {
-    SDL_UpdateTexture(tig_video_state.texture, NULL, tig_video_state.surface->pixels, tig_video_state.surface->pitch);
+    SDL_Surface* surface = tig_video_state.surface;
+    BENCH_BEGIN(parent, BS_UPLOAD);
+    bool updated = SDL_UpdateTexture(tig_video_state.texture, NULL, surface->pixels, surface->pitch);
+    (void)bench_stage(BS_FINAL);
+    bench_upload(surface->w, surface->h, surface->pitch, surface->format, updated);
 
     SDL_RenderClear(tig_video_state.renderer);
     SDL_RenderTexture(tig_video_state.renderer, tig_video_state.texture, NULL, NULL);
@@ -297,7 +301,8 @@ int tig_video_flip(void)
 
     if (cursor_overlay != NULL) cursor_overlay(tig_video_state.renderer);
 
-    bench_present(BENCH_PATH_TIG, SDL_RenderPresent(tig_video_state.renderer));
+    BENCH_END(parent);
+    BENCH_PRESENT(BENCH_PATH_TIG, SDL_RenderPresent(tig_video_state.renderer));
 
     return TIG_OK;
 }

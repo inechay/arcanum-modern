@@ -1,6 +1,7 @@
 #include "ui/iso.h"
 
 #include "game/gamelib.h"
+#include <tig/bench_trace.h>
 #include "ui/intgame.h"
 
 static void sub_557F30(void);
@@ -120,8 +121,10 @@ void sub_557FD0(const char* str)
 // 0x558110
 bool iso_redraw(void)
 {
+    BENCH_BEGIN(parent, BS_ISO);
     bool ret = gamelib_draw();
     intgame_pc_lens_redraw();
+    BENCH_END(parent);
     return ret;
 }
 

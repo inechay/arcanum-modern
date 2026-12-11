@@ -1,3 +1,4 @@
+#include <tig/bench_trace.h>
 #include "game/scroll.h"
 #include "ui/follower_ui.h"
 
@@ -449,6 +450,7 @@ void scroll_by(int64_t dx, int64_t dy)
     int64_t new_origin_y;
     TigRect rect;
 
+    BENCH_BEGIN(parent, BS_SCROLL);
     // Redraw the view to prepare for scrolling.
     scroll_init_info.draw_func();
 
@@ -459,6 +461,7 @@ void scroll_by(int64_t dx, int64_t dy)
 
     // Exit if no actual movement occurred (at map edges).
     if (old_origin_x == new_origin_x && old_origin_y == new_origin_y) {
+        BENCH_END(parent);
         return;
     }
 
@@ -467,7 +470,7 @@ void scroll_by(int64_t dx, int64_t dy)
     dy = new_origin_y - old_origin_y;
 
     // Scroll the window content.
-    tig_window_scroll(scroll_init_info.iso_window_handle, (int)dx, (int)dy);
+    BENCH_DO(BS_MOVE, tig_window_scroll(scroll_init_info.iso_window_handle, (int)dx, (int)dy));
 
     // Invalidate newly revealed areas (horizontal scroll).
     if (dx > 0) {
@@ -512,6 +515,7 @@ void scroll_by(int64_t dx, int64_t dy)
             scroll_origin = loc;
         }
     }
+    BENCH_END(parent);
 }
 
 /**

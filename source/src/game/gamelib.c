@@ -1,3 +1,4 @@
+#include <tig/bench_trace.h>
 #include "game/modern_companions.h"
 #include "game/modern_background_rules.h"
 #include "game/modern_house.h"
@@ -517,7 +518,9 @@ void gamelib_ping(void)
 {
     int index;
 
+    BENCH_BEGIN(parent, BS_SIM);
     tig_timer_now(&gamelib_ping_time);
+    bench_tick(gamelib_ping_time);
 
     for (index = 0; index < MODULE_COUNT; index++) {
         if (gamelib_modules[index].ping_func != NULL) {
@@ -527,6 +530,7 @@ void gamelib_ping(void)
     modern_world_updates_tick();
     modern_house_tick();
     modern_progression_tick();
+    BENCH_END(parent);
 }
 
 // 0x4025C0
@@ -885,11 +889,16 @@ bool gamelib_draw(void)
     SectorListNode* sectors;
     GameDrawInfo draw_info;
 
+    BENCH_BEGIN(parent, BS_WORLD);
     if (gamelib_renderlock_cnt <= 0) {
+        bench_world(BW_LOCKED);
+        BENCH_END(parent);
         return false;
     }
 
     if (!gamelib_dirty) {
+        bench_world(BW_CLEAN);
+        BENCH_END(parent);
         return false;
     }
 
@@ -906,6 +915,7 @@ bool gamelib_draw(void)
         draw_info.sector_rect = &sector_rect;
         draw_info.sectors = sectors;
         draw_info.rects = &gamelib_dirty_rects_head;
+        bench_world(BW_DRAWN);
         gamelib_draw_func(&draw_info);
         sector_list_destroy(sectors);
 
@@ -913,6 +923,7 @@ bool gamelib_draw(void)
         while (node != NULL) {
             next = node->next;
             rect = node->rect;
+            bench_rect(false, rect.width, rect.height);
             rect.x += gamelib_window_rect_x;
             rect.y += gamelib_window_rect_y;
             tig_window_invalidate_rect(&rect);
@@ -930,6 +941,7 @@ bool gamelib_draw(void)
     }
 
     in_draw = false;
+    BENCH_END(parent);
 
     return ret;
 }

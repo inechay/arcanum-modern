@@ -470,19 +470,24 @@ void main_loop(void)
             output_profile_data = false;
         }
 
+        BENCH_BEGIN(ui_parent, BS_UI);
         modern_ui_tick();
         if(modern_ui_take_pause_request()) {
             modern_mainmenu_pause_start();
             if(!mainmenu_ui_handle())return;
+            BENCH_END(ui_parent);
             continue;
         }
+        BENCH_END(ui_parent);
         tig_ping();
         gamelib_ping();
-        modern_autosave_tick();
-        modern_follow_camera_tick();
+        BENCH_DO(BS_AUTOSAVE, modern_autosave_tick());
+        BENCH_DO(BS_CAMERA, modern_follow_camera_tick());
         iso_redraw();
-        tig_window_display();
+        BENCH_DO(BS_MAIN, tig_window_display());
 
+        // On early return main's bench_leave_loop also ends late input.
+        (void)bench_stage(BS_LATE);
         pc_obj = player_get_local_pc_obj();
 
         while (tig_message_dequeue(&message) == TIG_OK) {
@@ -791,6 +796,7 @@ void main_loop(void)
         if (intgame_mode_supports_scrolling(intgame_mode_get())) {
             handle_mouse_scroll();
         }
+        (void)bench_stage(BS_OTHER);
     }
 }
 
