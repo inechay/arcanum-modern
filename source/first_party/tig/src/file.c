@@ -15,6 +15,11 @@
 #include "tig/find_file.h"
 #include "tig/memory.h"
 
+#ifdef ARC_HD_SLICE
+#include <sys/stat.h>
+#include "hd_provenance.h"
+static _Thread_local bool *hd_unique; /* active only during the explicit cold open */
+#endif
 #define CACHE_DIR_NAME "TIGCache"
 #define COPY_BUFFER_SIZE 0x8000
 
@@ -1370,6 +1375,34 @@ TigFile* tig_file_fopen_repository(const char* repository, const char* path)
     return NULL;
 }
 
+#ifdef ARC_HD_SLICE
+bool hd_file_stamp(TigFile *f, HdStamp out)
+{
+    int member = -1;
+    FILE *fp = f->flags & TIG_FILE_PLAIN ? f->impl.plain_file_stream : hd_database_stream(f->impl.database_file_stream,&member);
+    struct stat st;
+    if (!fp || fstat(fileno(fp),&st) || !S_ISREG(st.st_mode)) return false;
+    HdStamp id = {st.st_dev,st.st_ino,st.st_size,st.st_ctim.tv_sec,st.st_ctim.tv_nsec,(unsigned)member};
+    memcpy(out,id,sizeof(id));
+    return true;
+}
+TigFile *hd_verified_open(const char *logical, const HdStamp expected)
+{
+    char native[TIG_MAX_PATH], key[TIG_MAX_PATH];
+    if (!logical || !*logical || SDL_strlcpy(key,logical,sizeof(key)) >= sizeof(key)
+        || !tig_file_native_path(native,logical)) return NULL;
+    compat_windows_path_to_native(key);
+    if (SDL_strcasecmp(native,key)) return NULL; /* cannot attest a redirected alias */
+    bool unique=false;
+    hd_unique=&unique;
+    TigFile *f=tig_file_fopen_native(native,"rb");
+    hd_unique=NULL;
+    HdStamp now;
+    if (f && (!unique || !hd_file_stamp(f,now) || memcmp(now,expected,sizeof(now)))) { tig_file_fclose(f); return NULL; }
+    return f;
+}
+#endif
+
 // 0x5303D0
 TigFile* tig_file_reopen_native(const char* path, const char* mode, TigFile* stream)
 {
@@ -1785,7 +1818,7 @@ bool tig_file_close_internal(TigFile* stream)
 int tig_file_open_internal_native(const char* path, const char* mode, TigFile* stream)
 {
     unsigned int ignored;
-    TigFileRepository* repo;
+    TigFileRepository* repo = NULL;
     TigFileRepository* writeable_repo;
     TigDatabaseEntry* database_entry;
     char mutable_path[TIG_MAX_PATH];
@@ -1856,6 +1889,18 @@ int tig_file_open_internal_native(const char* path, const char* mode, TigFile* s
         }
     }
 
+#ifdef ARC_HD_SLICE
+    if (hd_unique && (stream->flags & TIG_FILE_DATABASE) && !stream->impl.database_file_stream) return 0;
+    if (hd_unique && path[0]!='.' && path[0]!='/' && path[0]!='\\' && path[1]!=':') {
+        if (stream->flags & TIG_FILE_PLAIN) *hd_unique=hd_loose_unique(mutable_path,path,stream->impl.plain_file_stream);
+        else if (repo && (stream->flags & TIG_FILE_DATABASE) && repo->database->entries_count <= HD_MAX_PROVENANCE_ENTRIES) {
+            unsigned matches=0;
+            for (unsigned i=0; i<repo->database->entries_count && matches<2; ++i)
+                matches += !strcmp(repo->database->entries[i].path,database_entry->path);
+            *hd_unique = matches==1; /* also reject nonadjacent folded duplicates */
+        }
+    }
+#endif
     return stream->flags & (TIG_FILE_DATABASE | TIG_FILE_PLAIN);
 }
 

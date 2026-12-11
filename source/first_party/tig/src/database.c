@@ -36,6 +36,16 @@ typedef struct TigDatabaseFileHandle {
     TigDatabaseFileHandle* next;
 } TigDatabaseFileHandle;
 
+#ifdef ARC_HD_SLICE
+#include "hd_provenance.h"
+FILE *hd_database_stream(TigDatabaseFileHandle *h, int *member)
+{
+    if (!h) return NULL;
+    *member = h->entry - h->database->entries;
+    return h->underlying_stream;
+}
+#endif
+
 static void tig_database_find_prepare(TigDatabaseFindFileData* ffd);
 static void tig_database_load_ignored(TigDatabase* database);
 static int num_path_segments(const char* path);
