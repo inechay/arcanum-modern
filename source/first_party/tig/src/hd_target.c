@@ -15,31 +15,27 @@ unsigned hd_failed_count;
 static SDL_Surface *failed[16];
 
 /* A window retry can repair a failed composition, not a failed producer.
- * Full fills and destruction retire poisoned sources; overflow fails closed. */
-void hd_write(SDL_Surface *src, SDL_Surface *dst, bool ok, bool overwrite)
-{
+ * Full overwrites and destruction retire poisoned sources; overflow fails closed. */
+void hd_write(SDL_Surface *src, SDL_Surface *dst, bool ok, bool overwrite) {
     if ((!limit && !suspended && !hd_failed_count) || hd_failed_count > SDL_arraysize(failed)) return;
     unsigned pos = hd_failed_count;
     for (unsigned i = 0; i < hd_failed_count; ++i) {
-        if (src == failed[i]) ok = false;
-        if (dst == failed[i]) pos = i;
+        SDL_Surface *bad = failed[i];
+        if (src) {
+            uintptr_t a = (uintptr_t)src->pixels, b = (uintptr_t)bad->pixels;
+            if (a < b ? b-a < (uint64_t)src->pitch*src->h : a-b < (uint64_t)bad->pitch*bad->h) ok = false;
+        }
+        if (dst == bad) pos = i;
     }
     if (!ok) {
         hd_front_incomplete = true;
-        if (dst && !in_window && pos == hd_failed_count) {
-            if (pos < SDL_arraysize(failed)) failed[pos] = dst;
-            ++hd_failed_count;
-        }
-    } else if (overwrite && pos < hd_failed_count) {
-        failed[pos] = failed[--hd_failed_count];
-    }
+        if (dst && !in_window && pos == hd_failed_count
+            && ++hd_failed_count <= SDL_arraysize(failed)) failed[pos] = dst;
+    } else if (overwrite && pos < hd_failed_count) failed[pos] = failed[--hd_failed_count];
 }
-
 bool hd_targets_enabled(void) { return limit || suspended; }
-bool hd_targets_pending(void)
-{
-    for (size_t i = 0; i < SDL_arraysize(slots); ++i)
-        if (slots[i].pending) return true;
+bool hd_targets_pending(void) {
+    for (size_t i = 0; i < SDL_arraysize(slots); ++i) if (slots[i].pending) return true;
     return false;
 }
 static uint64_t serial, rejections;

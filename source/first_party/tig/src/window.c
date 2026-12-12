@@ -390,7 +390,8 @@ int tig_window_display(void)
     BENCH_BEGIN(parent, BS_WINDOW);
 #ifdef ARC_HD_SLICE
     /* Retry a failed window composition from the retained logical buffers. */
-    if (hd_front_incomplete && !hd_failed_count && !tig_window_dirty_rects) tig_window_invalidate_rect(NULL);
+    if (hd_failed_count) { BENCH_END(parent); return TIG_OK; }
+    if (hd_front_incomplete && !tig_window_dirty_rects) tig_window_invalidate_rect(NULL);
 #endif
     if (tig_window_dirty_rects != NULL) {
         rc = tig_mouse_get_state(&mouse_state);
@@ -401,7 +402,7 @@ int tig_window_display(void)
 
         node = tig_window_dirty_rects;
 #ifdef ARC_HD_SLICE
-        if (hd_front_incomplete && !hd_failed_count) {
+        if (hd_front_incomplete) {
             node->rect = tig_window_screen_rect;
             hd_front_incomplete = false;
         }

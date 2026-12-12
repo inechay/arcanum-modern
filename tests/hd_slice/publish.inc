@@ -2,28 +2,24 @@ static int overlays, reads;
 static bool reset_at_cursor;
 static SDL_Surface *base_capture;
 static SDL_Texture *marker;
-static void capture(SDL_Renderer *r)
-{
+static void capture(SDL_Renderer *r) {
     base_capture = SDL_RenderReadPixels(r, NULL);
     CHECK(base_capture && base_capture->w == WIDTH*2 && base_capture->h == HEIGHT*2);
 }
-static void native_cursor(SDL_Renderer *r)
-{
+static void native_cursor(SDL_Renderer *r) {
     ++overlays;
     if (reset_at_cursor) CHECK(SDL_PushEvent(&(SDL_Event){.type=SDL_EVENT_RENDER_DEVICE_RESET}));
     CHECK(SDL_SetRenderLogicalPresentation(r,0,0,SDL_LOGICAL_PRESENTATION_DISABLED));
     CHECK(SDL_RenderTexture(r,marker,NULL,&(SDL_FRect){9,6,1,1}));
     CHECK(SDL_SetRenderLogicalPresentation(r,WIDTH,HEIGHT,SDL_LOGICAL_PRESENTATION_LETTERBOX));
 }
-static void read_world(SDL_Renderer *r)
-{
+static void read_world(SDL_Renderer *r) {
     unsigned color;
     CHECK(++reads == 1 && !tig_video_buffer_get_pixel_color(&world,0,0,&color) && color == 0x102030);
     capture(r);
 }
 
-static void verify_frame(SDL_Surface *output, int reason)
-{
+static void verify_frame(SDL_Surface *output, int reason) {
     uint64_t serial = published.serial;
     int attempts = present_count, layers = overlays, tick = frame;
     CHECK(!tig_video_flip() && present_count == attempts+1 && overlays == layers+1 && frame == tick);
@@ -42,8 +38,7 @@ static void verify_frame(SDL_Surface *output, int reason)
     SDL_DestroySurface(base_capture);
 }
 
-static void test_publish(SDL_Surface *front)
-{
+static void test_publish(SDL_Surface *front) {
     TigVideoState saved = tig_video_state;
     CHECK(SDL_Init(SDL_INIT_EVENTS));
     hd_start_watch();
@@ -101,7 +96,23 @@ static void test_publish(SDL_Surface *front)
     SDL_UnlockSurface(panel.surface);
     tig_window_invalidate_rect(NULL);
     CHECK(!tig_window_display() && present_count == before+2 && tig_video_flip());
-    CHECK(!tig_video_buffer_fill(&world,NULL,0x667788) && !tig_window_display() && present_count == before+3);
+    SDL_Surface *d = world.surface, *s = SDL_CreateSurface(WIDTH,HEIGHT,d->format);
+    CHECK(s && hd_ops_blit(d,NULL,s,NULL,0) && hd_ops_blit(s,NULL,d,NULL,0) && hd_failed_count == 2);
+    CHECK(hd_ops_fill(s,NULL,0x667788) && hd_failed_count == 1);
+    CHECK(hd_ops_blit(s,&(SDL_Rect){0,0,1,1},d,NULL,0) && hd_failed_count);
+    CHECK(SDL_SetSurfaceColorKey(s,true,0) && hd_ops_blit(s,NULL,d,NULL,0) && hd_failed_count);
+    CHECK(SDL_SetSurfaceColorKey(s,false,0) && SDL_SetSurfaceBlendMode(s,SDL_BLENDMODE_BLEND));
+    CHECK(hd_ops_blit(s,NULL,d,NULL,0) && hd_failed_count && SDL_SetSurfaceBlendMode(s,SDL_BLENDMODE_NONE));
+    CHECK(hd_ops_blit(d,NULL,d,NULL,0) && hd_failed_count && tig_video_flip());
+    CHECK(hd_ops_blit(s,NULL,d,NULL,1) && hd_failed_count);
+    SDL_Surface *alias = SDL_CreateSurfaceFrom(d->w,d->h,d->format,d->pixels,d->pitch);
+    CHECK(alias && hd_ops_blit(alias,NULL,d,NULL,0) && hd_failed_count);
+    SDL_DestroySurface(alias);
+    TigVideoBuffer clean = {.surface=s,.frame=world.frame};
+    CHECK(!tig_video_buffer_blit(&(TigVideoBufferBlitInfo){.src_video_buffer=&clean,.src_rect=&clean.frame,
+        .dst_video_buffer=&world,.dst_rect=&world.frame}) && !tig_window_display() && present_count == before+3);
+    CHECK((*(uint32_t *)front->pixels & 0xffffff) == 0x667788);
+    SDL_DestroySurface(s);
     cursor_overlay = native_cursor;
     uint64_t serial = published.serial;
     reset_at_cursor = true;

@@ -1,36 +1,30 @@
+#ifdef ARC_HD_SLICE
 static SDL_AtomicInt device_lost;
 static SDL_Texture *physical;
 static HdPublication published;
 static HdLayer world_ui, world_cursor;
 static bool watching, armed;
 HdPublication tig_video_publication(void) { return published; }
-void tig_video_world_layers(HdLayer ui, HdLayer cursor)
-{
-    world_ui = ui; world_cursor = cursor;
-}
+void tig_video_world_layers(HdLayer ui, HdLayer cursor) { world_ui = ui; world_cursor = cursor; }
 
 /* Only renderer reinitialization can vouch for native caches after reset. */
-static bool SDLCALL hd_reset_watch(void *data, SDL_Event *event)
-{
+static bool SDLCALL hd_reset_watch(void *data, SDL_Event *event) {
     (void)data;
     if (event->type == SDL_EVENT_RENDER_DEVICE_LOST || event->type == SDL_EVENT_RENDER_DEVICE_RESET
         || event->type == SDL_EVENT_RENDER_TARGETS_RESET) SDL_SetAtomicInt(&device_lost, 1);
     return true;
 }
-static void hd_start_watch(void)
-{
+static void hd_start_watch(void) {
     SDL_SetAtomicInt(&device_lost, 0);
     watching = SDL_AddEventWatch(hd_reset_watch, NULL);
     if (!watching) SDL_SetAtomicInt(&device_lost, 1);
 }
-static void hd_release_texture(void)
-{
+static void hd_release_texture(void) {
     if (physical) SDL_DestroyTexture(physical);
     physical = NULL;
 }
 
-static bool hd_current(const HdPublication *frame)
-{
+static bool hd_current(const HdPublication *frame) {
     if (hd_front_incomplete || hd_failed_count || SDL_GetAtomicInt(&device_lost)) return false;
     if (!frame->hd) return true;
     const HdTarget *t = hd_target_get(tig_video_state.surface);
@@ -38,8 +32,7 @@ static bool hd_current(const HdPublication *frame)
         && !hd_targets_pending() && !hd_targets_rejections();
 }
 
-static bool hd_fits(SDL_Renderer *r, const HdTarget *t)
-{
+static bool hd_fits(SDL_Renderer *r, const HdTarget *t) {
     SDL_FRect d;
     int width, height, w, h;
     float x, y;
@@ -51,8 +44,7 @@ static bool hd_fits(SDL_Renderer *r, const HdTarget *t)
         && d.x == SDL_floorf(d.x) && d.y == SDL_floorf(d.y) && SDL_GetRenderScale(r,&x,&y) && x == 1 && y == 1;
 }
 
-static bool hd_draw_base(SDL_Texture *texture, const void *pixels, int width, int height, int pitch)
-{
+static bool hd_draw_base(SDL_Texture *texture, const void *pixels, int width, int height, int pitch) {
     SDL_Renderer *r = tig_video_state.renderer;
     if (armed && (!texture || texture->w != width || texture->h != height || pitch/4 < width)) return false;
     (void)bench_stage(BS_UPLOAD);
@@ -65,8 +57,7 @@ static bool hd_draw_base(SDL_Texture *texture, const void *pixels, int width, in
 }
 
 /* Select Classic before any unknown callback: never replay a layer. */
-static bool hd_publish_frame(HdPublication *next)
-{
+static bool hd_publish_frame(HdPublication *next) {
     SDL_Surface *s = tig_video_state.surface;
     SDL_Renderer *r = tig_video_state.renderer;
     armed |= hd_targets_enabled();
@@ -90,3 +81,4 @@ static bool hd_publish_frame(HdPublication *next)
     hd_release_texture();
     return hd_current(next) && hd_draw_base(tig_video_state.texture,s->pixels,s->w,s->h,s->pitch);
 }
+#endif

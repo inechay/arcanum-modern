@@ -260,10 +260,7 @@ void tig_video_set_overlay(void (*draw)(SDL_Renderer*))
     native_overlay = draw;
 }
 
-#ifdef ARC_HD_SLICE
 #include "hd_publish.inc"
-#endif
-
 // 0x51F8F0
 int tig_video_flip(void)
 {

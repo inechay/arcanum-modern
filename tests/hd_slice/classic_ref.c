@@ -116,9 +116,7 @@ void light_draw(GameDrawInfo* d) { (void)d; }
 #define tc_draw light_draw
 #define SDL_UpdateTexture upload
 #define SDL_RenderPresent present
-#ifdef ARC_HD_SLICE
 #include "hd_publish.inc"
-#endif
 #include "classic_steps.inc"
 #undef SDL_RenderPresent
 #undef SDL_UpdateTexture
