@@ -76,14 +76,17 @@ static void rgb(const char* tag, SDL_Surface* s) {
         putchar('\n');
     }
 }
+static int fail_uploads, present_count;
 static bool upload(SDL_Texture* texture, const SDL_Rect* rect, const void* pixels, int pitch) {
     CHECK(!rect);
+    if (fail_uploads) { --fail_uploads; return false; }
     if (work_test) return SDL_UpdateTexture(texture, rect, pixels, pitch);
     SDL_Surface* base=SDL_CreateSurfaceFrom(WIDTH,HEIGHT,SDL_PIXELFORMAT_XRGB8888,(void*)pixels,pitch);
     CHECK(base); rgb("D0",base); SDL_DestroySurface(base);
     return SDL_UpdateTexture(texture,rect,pixels,pitch);
 }
 static bool present(SDL_Renderer* renderer) {
+    ++present_count;
     if (work_test) return SDL_RenderPresent(renderer);
     SDL_Surface* s=SDL_RenderReadPixels(renderer,NULL); CHECK(s);
     rgb("F",s); SDL_DestroySurface(s); return SDL_RenderPresent(renderer);
@@ -113,11 +116,13 @@ void light_draw(GameDrawInfo* d) { (void)d; }
 #define tc_draw light_draw
 #define SDL_UpdateTexture upload
 #define SDL_RenderPresent present
+#include "hd_publish.inc"
 #include "classic_steps.inc"
 #undef SDL_RenderPresent
 #undef SDL_UpdateTexture
 #ifdef ARC_HD_SLICE
 #include "ops.inc"
+#include "publish.inc"
 #include "target.inc"
 #endif
 

@@ -3052,6 +3052,9 @@ bool modern_ui_init(void)
     enabled=true;
     combat_tactical_enable();
     if(SDL_getenv("ARCANUM_UI_SELFTEST")) verify_text_layout();
+#ifdef ARC_HD_SLICE
+    tig_video_world_layers(render_overlay, render_cursor);
+#endif
     tig_video_set_overlay(render_overlay);
     tig_video_set_cursor_overlay(render_cursor);
     tig_message_set_native_filter(handle_event);

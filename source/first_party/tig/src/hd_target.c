@@ -9,7 +9,34 @@ typedef struct {
 static Slot slots[16];
 static size_t used, limit;
 static int axis;
-static bool in_window;
+static bool in_window, suspended;
+bool hd_front_incomplete;
+unsigned hd_failed_count;
+static SDL_Surface *failed[16];
+/* Only the front itself can be repaired from the retained inputs. */
+bool hd_inputs_ready(SDL_Surface *front) { return !hd_failed_count || (hd_failed_count == 1 && failed[0] == front); }
+void hd_write(SDL_Surface *src, SDL_Surface *dst, bool ok, bool overwrite) {
+    if ((!limit && !suspended && !hd_failed_count) || hd_failed_count > SDL_arraysize(failed)) return;
+    unsigned pos = hd_failed_count;
+    for (unsigned i = 0; i < hd_failed_count; ++i) {
+        SDL_Surface *bad = failed[i];
+        if (src) {
+            uintptr_t a = (uintptr_t)src->pixels, b = (uintptr_t)bad->pixels;
+            if (a < b ? b-a < (uint64_t)src->pitch*src->h : a-b < (uint64_t)bad->pitch*bad->h) ok = false;
+        }
+        if (dst == bad) pos = i;
+    }
+    if (!ok) {
+        hd_front_incomplete = true;
+        if (dst && !in_window && pos == hd_failed_count
+            && ++hd_failed_count <= SDL_arraysize(failed)) failed[pos] = dst;
+    } else if (!in_window && overwrite && pos < hd_failed_count) failed[pos] = failed[--hd_failed_count];
+}
+bool hd_targets_enabled(void) { return limit || suspended; }
+bool hd_targets_pending(void) {
+    for (size_t i = 0; i < SDL_arraysize(slots); ++i) if (slots[i].pending) return true;
+    return false;
+}
 static uint64_t serial, rejections;
 
 static void clear(Slot *slot)
@@ -25,7 +52,7 @@ void hd_targets_configure(size_t bytes, int renderer_axis)
     for (size_t i = 0; i < SDL_arraysize(slots); ++i) clear(&slots[i]);
     limit = SDL_min(bytes, 64u * 1024 * 1024);
     axis = SDL_clamp(renderer_axis, 0, 16384);
-    in_window = false;
+    in_window = suspended = false;
     rejections = 0;
 }
 
@@ -43,6 +70,7 @@ static Slot *lookup(SDL_Surface *s)
         uintptr_t a = (uintptr_t)s->pixels, b = (uintptr_t)other->pixels;
         if (a < b ? b - a < (uint64_t)s->pitch * s->h : a - b < (uint64_t)other->pitch * other->h) {
             hd_targets_configure(0, 0);
+            suspended = true;
             break;
         }
     }
@@ -57,6 +85,7 @@ const HdTarget *hd_target_get(SDL_Surface *s)
 
 void hd_target_release(SDL_Surface *s)
 {
+    hd_write(NULL, s, true, true);
     Slot *slot = lookup(s);
     if (slot) clear(slot);
 }
@@ -111,6 +140,7 @@ static const HdTarget *begin(SDL_Surface *s, const TigRect *rect, bool physical)
 
 suspend:
     hd_targets_configure(0, 0);
+    suspended = true;
     return NULL;
 }
 
@@ -147,5 +177,6 @@ void hd_targets_reject(void)
 
 void hd_target_legacy(SDL_Surface *src, SDL_Surface *dst, const TigRect *rect)
 {
+    if (src) hd_write(src, dst, true, false);
     if (hd_targets_follow(src, dst) && begin(dst, rect, false)) hd_targets_reject();
 }

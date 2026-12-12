@@ -388,6 +388,11 @@ int tig_window_display(void)
     }
 
     BENCH_BEGIN(parent, BS_WINDOW);
+#ifdef ARC_HD_SLICE
+    bool repair = hd_front_incomplete || hd_failed_count;
+    if (repair && !hd_covers(NULL, &tig_window_screen_rect)) { BENCH_END(parent); return TIG_OK; }
+    if (repair && !tig_window_dirty_rects) tig_window_invalidate_rect(NULL);
+#endif
     if (tig_window_dirty_rects != NULL) {
         rc = tig_mouse_get_state(&mouse_state);
         if (rc != TIG_OK) {
@@ -396,6 +401,10 @@ int tig_window_display(void)
         }
 
         node = tig_window_dirty_rects;
+#ifdef ARC_HD_SLICE
+        if (repair) node->rect = tig_window_screen_rect;
+        hd_front_incomplete = false;
+#endif
         while (node != NULL) {
             tig_window_dirty_rects = node->next;
 
@@ -407,6 +416,9 @@ int tig_window_display(void)
 
             node = tig_window_dirty_rects;
         }
+#ifdef ARC_HD_SLICE
+        if (repair && !hd_front_incomplete && hd_failed_count == 1) hd_failed_count = 0;
+#endif
 
         if ((mouse_state.flags & TIG_MOUSE_STATE_HIDDEN) == 0) {
             tig_mouse_display();
@@ -455,6 +467,7 @@ void sub_51D050(TigRect* src_rect, TigVideoBuffer* dst_video_buffer, int dx, int
 
     head = tig_rect_node_create();
     if (head == NULL) {
+        hd_write(NULL, NULL, false, false);
         return;
     }
 
@@ -515,6 +528,9 @@ void sub_51D050(TigRect* src_rect, TigVideoBuffer* dst_video_buffer, int dx, int
                             tig_video_buffer_blit(&vb_blit_info);
                         }
 
+#ifdef ARC_HD_SLICE
+                        if (hd_failed_count && !hd_covers(src_video_buffer, &blt_src_rect)) hd_front_incomplete = true;
+#endif
                         blt_dst_rect.x = dirty_rect.x - v45;
                         blt_dst_rect.y = dirty_rect.y - v47;
                         blt_dst_rect.width = blt_src_rect.width;
@@ -535,6 +551,7 @@ void sub_51D050(TigRect* src_rect, TigVideoBuffer* dst_video_buffer, int dx, int
                         for (index = 0; index < num_clips; index++) {
                             node = tig_rect_node_create();
                             if (node == NULL) {
+                                hd_write(NULL, NULL, false, false);
                                 break;
                             }
 

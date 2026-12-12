@@ -8,6 +8,9 @@ static uint32_t *row(const HdTarget *t, int y)
 bool hd_ops_fill(SDL_Surface *dst, const SDL_Rect *rect, uint32_t color)
 {
     bool ok = SDL_FillSurfaceRect(dst, rect, color);
+    SDL_Rect clip;
+    hd_write(NULL, dst, ok, ok && hd_failed_count && SDL_GetSurfaceClipRect(dst, &clip)
+        && clip.w == dst->w && clip.h == dst->h && (!rect || SDL_RectsEqual(rect, &clip)));
     if (!hd_targets_follow(NULL, dst)) return ok;
     if (!ok || (dst->flags & SDL_SURFACE_LOCKED)) {
         hd_targets_reject();
@@ -123,6 +126,12 @@ static bool blit(SDL_Surface *src, const SDL_Rect *from, SDL_Surface *dst, const
 bool hd_ops_blit(SDL_Surface *src, const SDL_Rect *from, SDL_Surface *dst, const SDL_Rect *to, unsigned flags)
 {
     bool ok = SDL_BlitSurface(src, from, dst, to);
+    SDL_Rect clip;
+    SDL_BlendMode mode;
+    hd_write(src, dst, ok, ok && hd_failed_count && !flags && src->format == dst->format && SDL_GetSurfaceClipRect(dst, &clip)
+        && clip.w == dst->w && clip.h == dst->h && src->w == dst->w && src->h == dst->h
+        && (!from || SDL_RectsEqual(from, &clip)) && (!to || SDL_RectsEqual(to, &clip))
+        && !SDL_SurfaceHasColorKey(src) && SDL_GetSurfaceBlendMode(src, &mode) && mode == SDL_BLENDMODE_NONE);
     if (hd_targets_follow(src, dst) && (!ok || flags || !blit(src, from, dst, to))) hd_targets_reject();
     return ok;
 }

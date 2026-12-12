@@ -1,0 +1,88 @@
+#ifdef ARC_HD_SLICE
+static SDL_AtomicInt device_lost;
+static SDL_Texture *physical;
+static HdPublication published;
+static HdLayer world_ui, world_cursor;
+static bool watching, armed;
+HdPublication tig_video_publication(void) { return published; }
+void tig_video_world_layers(HdLayer ui, HdLayer cursor) { world_ui = ui; world_cursor = cursor; }
+/* The window compositor partitions the screen into opaque copies and solid fills. */
+bool hd_covers(TigVideoBuffer *src, const TigRect *r) {
+    SDL_Surface *s = src ? src->surface : tig_video_state.surface;
+    SDL_Rect clip;
+    SDL_BlendMode mode;
+    if (!SDL_GetSurfaceClipRect(s,&clip) || clip.w != s->w || clip.h != s->h) return false;
+    if (!src) return hd_inputs_ready(s) && !r->x && !r->y && r->width == s->w && r->height == s->h;
+    return r->x >= 0 && r->y >= 0 && r->x <= s->w-r->width && r->y <= s->h-r->height
+        && !SDL_SurfaceHasColorKey(s) && SDL_GetSurfaceBlendMode(s,&mode) && mode == SDL_BLENDMODE_NONE;
+}
+/* Only renderer reinitialization can vouch for native caches after reset. */
+static bool SDLCALL hd_reset_watch(void *data, SDL_Event *event) {
+    (void)data;
+    if (event->type == SDL_EVENT_RENDER_DEVICE_LOST || event->type == SDL_EVENT_RENDER_DEVICE_RESET
+        || event->type == SDL_EVENT_RENDER_TARGETS_RESET) SDL_SetAtomicInt(&device_lost, 1);
+    return true;
+}
+static void hd_start_watch(void) {
+    SDL_SetAtomicInt(&device_lost, 0);
+    watching = SDL_AddEventWatch(hd_reset_watch, NULL);
+    if (!watching) SDL_SetAtomicInt(&device_lost, 1);
+}
+static void hd_release_texture(void) {
+    if (physical) SDL_DestroyTexture(physical);
+    physical = NULL;
+}
+static bool hd_current(const HdPublication *frame) {
+    if (hd_front_incomplete || hd_failed_count || SDL_GetAtomicInt(&device_lost)) return false;
+    if (!frame->hd) return true;
+    const HdTarget *t = hd_target_get(tig_video_state.surface);
+    return t && t->valid && t->generation == frame->generation && t->order == frame->order
+        && !hd_targets_pending() && !hd_targets_rejections();
+}
+static bool hd_fits(SDL_Renderer *r, const HdTarget *t) {
+    SDL_FRect d;
+    int width, height, w, h;
+    float x, y;
+    SDL_RendererLogicalPresentation mode;
+    return SDL_GetRenderOutputSize(r, &width, &height) && SDL_GetRenderLogicalPresentation(r, &w, &h, &mode)
+        && mode == SDL_LOGICAL_PRESENTATION_LETTERBOX && w == t->w/2 && h == t->h/2
+        && SDL_GetRenderLogicalPresentationRect(r, &d) && d.w == t->w && d.h == t->h
+        && d.x >= 0 && d.y >= 0 && d.x+d.w <= width && d.y+d.h <= height
+        && d.x == SDL_floorf(d.x) && d.y == SDL_floorf(d.y) && SDL_GetRenderScale(r,&x,&y) && x == 1 && y == 1;
+}
+static bool hd_draw_base(SDL_Texture *texture, const void *pixels, int width, int height, int pitch) {
+    SDL_Renderer *r = tig_video_state.renderer;
+    if (armed && (!texture || texture->w != width || texture->h != height || pitch/4 < width)) return false;
+    (void)bench_stage(BS_UPLOAD);
+    bool ok = SDL_UpdateTexture(texture, NULL, pixels, pitch);
+    (void)bench_stage(BS_FINAL);
+    bench_upload(width, height, pitch, SDL_PIXELFORMAT_XRGB8888, ok);
+    if (!armed) { SDL_RenderClear(r); SDL_RenderTexture(r,texture,NULL,NULL); return true; }
+    return ok && SDL_RenderClear(r) && SDL_RenderTexture(r,texture,NULL,NULL) && SDL_FlushRenderer(r);
+}
+/* Select Classic before any unknown callback: never replay a layer. */
+static bool hd_publish_frame(HdPublication *next) {
+    SDL_Surface *s = tig_video_state.surface;
+    SDL_Renderer *r = tig_video_state.renderer;
+    armed |= hd_targets_enabled();
+    if (!r || !s || !s->pixels || (s->flags & SDL_SURFACE_LOCKED) || !hd_current(next)) return false;
+    if (armed && (SDL_GetRenderTarget(r) || SDL_RenderViewportSet(r) || SDL_RenderClipEnabled(r))) return false;
+    const HdTarget *t = hd_target_get(s);
+    if (!hd_targets_enabled()) next->reason = HD_CLASSIC;
+    else if (hd_targets_rejections() || slide_overlay || (native_overlay && native_overlay != world_ui)
+        || (cursor_overlay && cursor_overlay != world_cursor)) next->reason = HD_REJECTED;
+    else if (!t || !t->valid || hd_targets_pending()) next->reason = HD_INCOMPLETE;
+    else if (!hd_fits(r, t)) next->reason = HD_OUTPUT;
+    else {
+        if (!physical) {
+            physical = SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, t->w, t->h);
+            if (physical && !SDL_SetTextureScaleMode(physical, SDL_SCALEMODE_NEAREST)) hd_release_texture();
+        }
+        *next = (HdPublication){next->serial, t->generation, t->order, true, HD_READY};
+        if (physical && hd_draw_base(physical,t->pixels,t->w,t->h,t->pitch) && hd_current(next)) return true;
+        *next = (HdPublication){.serial=next->serial, .reason=HD_TEXTURE};
+    }
+    hd_release_texture();
+    return hd_current(next) && hd_draw_base(tig_video_state.texture,s->pixels,s->w,s->h,s->pitch);
+}
+#endif

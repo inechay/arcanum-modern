@@ -9,6 +9,17 @@
 extern "C" {
 #endif
 
+#ifdef ARC_HD_SLICE
+typedef struct HdPublication {
+    uint64_t serial, generation, order; /* last successful present; zero serial means none */
+    bool hd;
+    enum { HD_CLASSIC, HD_READY, HD_INCOMPLETE, HD_REJECTED, HD_OUTPUT,
+        HD_TEXTURE, HD_RESET, HD_HELD } reason; /* last attempt */
+} HdPublication;
+HdPublication tig_video_publication(void);
+typedef void (*HdLayer)(SDL_Renderer *);
+void tig_video_world_layers(HdLayer ui, HdLayer cursor);
+#endif
 typedef unsigned TigFadeFlags;
 
 #define TIG_FADE_OUT 0x0u
