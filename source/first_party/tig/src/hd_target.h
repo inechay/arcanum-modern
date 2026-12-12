@@ -1,0 +1,36 @@
+#ifndef TIG_HD_TARGET_H
+#define TIG_HD_TARGET_H
+
+#ifndef ARC_HD_SLICE
+#define hd_targets_configure(bytes, axis) ((void)0)
+#define hd_target_release(s) ((void)0)
+#define hd_targets_window(on) ((void)0)
+#define hd_target_legacy(src, dst, rect) ((void)0)
+#define hd_target_blit(src, from, dst, to) ((void)0)
+#else
+#include "tig/rect.h"
+
+typedef struct {
+    uint32_t *pixels;
+    int w, h, pitch; /* physical XRGB8888, byte stride */
+    SDL_Rect clip;
+    uint64_t generation, order;
+    bool valid;
+} HdTarget;
+
+/* Main thread only. Zero disables; a fresh configuration discards all backings.
+ * Views are borrowed until the next mutation. Never sample an invalid target. */
+void hd_targets_configure(size_t bytes, int renderer_axis);
+size_t hd_targets_bytes(void);
+const HdTarget *hd_target_get(SDL_Surface *logical);
+void hd_target_release(SDL_Surface *logical);
+void hd_targets_window(bool composing);
+void hd_target_blit(SDL_Surface *src, const SDL_Rect *from, SDL_Surface *dst, const SDL_Rect *to);
+void hd_target_legacy(SDL_Surface *src, SDL_Surface *dst, const TigRect *rect);
+
+/* Begin only a participating physical write. On success acknowledge its saved
+ * order; 'overwrite' means every sample in the returned clip was defined. */
+const HdTarget *hd_target_begin(SDL_Surface *logical, const TigRect *rect);
+void hd_target_finish(SDL_Surface *logical, uint64_t order, bool overwrite);
+#endif
+#endif

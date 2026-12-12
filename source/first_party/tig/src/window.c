@@ -13,6 +13,7 @@
 #include "tig/mouse.h"
 #include "tig/rect.h"
 #include "tig/video.h"
+#include "hd_target.h"
 
 #define TIG_WINDOW_MAX 50
 #define TIG_WINDOW_BUTTON_MAX 200
@@ -399,7 +400,9 @@ int tig_window_display(void)
             tig_window_dirty_rects = node->next;
 
             bench_rect(true, node->rect.width, node->rect.height);
+            hd_targets_window(true);
             sub_51D050(&(node->rect), NULL, 0, 0, TIG_WINDOW_TOP);
+            hd_targets_window(false);
             tig_rect_node_destroy(node);
 
             node = tig_window_dirty_rects;

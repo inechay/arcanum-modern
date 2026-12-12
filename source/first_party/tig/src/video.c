@@ -1,4 +1,5 @@
 #include "tig/video.h"
+#include "hd_target.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -200,6 +201,7 @@ int tig_video_blit(TigVideoBuffer* src_video_buffer, TigRect* src_rect, TigRect*
     native_dst_rect.w = clamped_dst_rect.width;
     native_dst_rect.h = clamped_dst_rect.height;
 
+    hd_target_blit(src_video_buffer->surface, &native_src_rect, tig_video_state.surface, &native_dst_rect);
     SDL_BlitSurface(src_video_buffer->surface,
         &native_src_rect,
         tig_video_state.surface,
@@ -231,6 +233,7 @@ int tig_video_fill(const TigRect* rect, tig_color_t color)
     native_rect.w = clamped_rect.width;
     native_rect.h = clamped_rect.height;
 
+    hd_target_legacy(NULL, tig_video_state.surface, &clamped_rect);
     if (!SDL_FillSurfaceRect(tig_video_state.surface, &native_rect, color)) {
         return TIG_ERR_GENERIC;
     }
@@ -526,6 +529,7 @@ int tig_video_buffer_destroy(TigVideoBuffer* video_buffer)
         return TIG_ERR_GENERIC;
     }
 
+    hd_target_release(video_buffer->surface);
     SDL_DestroySurface(video_buffer->surface);
     FREE(video_buffer);
 
@@ -587,6 +591,7 @@ int tig_video_buffer_lock(TigVideoBuffer* video_buffer)
         }
 
         video_buffer->flags |= TIG_VIDEO_BUFFER_LOCKED;
+        hd_target_legacy(NULL, video_buffer->surface, NULL);
     }
 
     video_buffer->lock_count++;
@@ -598,6 +603,7 @@ int tig_video_buffer_lock(TigVideoBuffer* video_buffer)
 int tig_video_buffer_unlock(TigVideoBuffer* video_buffer)
 {
     if (video_buffer->lock_count == 1) {
+        hd_target_legacy(NULL, video_buffer->surface, NULL);
         SDL_UnlockSurface(video_buffer->surface);
         video_buffer->flags &= ~TIG_VIDEO_BUFFER_LOCKED;
     }
@@ -664,6 +670,7 @@ int tig_video_buffer_fill(TigVideoBuffer* video_buffer, TigRect* rect, tig_color
         native_rect.h = rect->height;
     }
 
+    hd_target_legacy(NULL, video_buffer->surface, rect ? rect : &video_buffer->frame);
     if (!SDL_FillSurfaceRect(video_buffer->surface, rect != NULL ? &native_rect : NULL, color)) {
         return TIG_ERR_GENERIC;
     }
@@ -970,6 +977,8 @@ int tig_video_buffer_blit(TigVideoBufferBlitInfo* blit_info)
     native_dst_rect.y = blit_dst_rect.y;
     native_dst_rect.w = blit_dst_rect.width;
     native_dst_rect.h = blit_dst_rect.height;
+    hd_target_legacy(blit_info->src_video_buffer->surface, blit_info->dst_video_buffer->surface,
+        (blit_info->flags & TIG_VIDEO_BUFFER_BLIT_BLEND_COLOR_LERP) ? NULL : &blit_dst_rect);
 
     if ((blit_info->flags & TIG_VIDEO_BUFFER_BLIT_BLEND_COLOR_LERP) != 0) {
         // 0x5221A2
@@ -1247,6 +1256,7 @@ int tig_video_buffer_load_from_bmp(const char* filename, TigVideoBuffer** video_
     blit_rect.w = surface->w;
     blit_rect.h = surface->h;
 
+    hd_target_blit(surface, &blit_rect, (*video_buffer_ptr)->surface, &blit_rect);
     if (!SDL_BlitSurface(surface, &blit_rect, (*video_buffer_ptr)->surface, &blit_rect)) {
         if ((flags & 0x1) != 0) {
             tig_video_buffer_destroy(*video_buffer_ptr);
@@ -1371,6 +1381,7 @@ bool tig_video_window_create(TigInitInfo* init_info)
 // 0x5242F0
 void tig_video_window_destroy(void)
 {
+    hd_targets_configure(0, 0);
     if (tig_video_state.surface != NULL) {
         SDL_DestroySurface(tig_video_state.surface);
         tig_video_state.surface = NULL;
@@ -1511,6 +1522,7 @@ int tig_video_resize_logical(int width, int height)
         SDL_DestroySurface(surface); SDL_DestroyTexture(texture);
         return TIG_ERR_GENERIC;
     }
+    hd_targets_configure(0, 0);
     SDL_DestroySurface(tig_video_state.surface); SDL_DestroyTexture(tig_video_state.texture);
     tig_video_state.surface = surface; tig_video_state.texture = texture;
     stru_610388 = (TigRect){0, 0, width, height};

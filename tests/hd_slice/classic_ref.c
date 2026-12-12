@@ -3,6 +3,10 @@
 #include "game/sector.h"
 #include "tig/palette.h"
 #include "tig/bench_trace.h"
+#ifdef ARC_HD_SLICE
+#include "hd_group.h"
+#endif
+#include "hd_target.h"
 #include "classic_types.inc"
 #include "rect.c"
 #include "color.c"
@@ -112,6 +116,9 @@ void light_draw(GameDrawInfo* d) { (void)d; }
 #include "classic_steps.inc"
 #undef SDL_RenderPresent
 #undef SDL_UpdateTexture
+#ifdef ARC_HD_SLICE
+#include "target.inc"
+#endif
 
 int main(int argc, char** argv) {
     work_test=argc==2 && !strcmp(argv[1],"work");
@@ -182,6 +189,9 @@ int main(int argc, char** argv) {
         if ((run.flags & ~before) & 4) printf("A %d %d %d\n",tick,ACTOR,4);
     }
     for(int y=0;y<HEIGHT;y++) CHECK(padded[y][WIDTH]==0xabababab && padded[y][WIDTH+1]==0xabababab);
+#ifdef ARC_HD_SLICE
+    if (!work_test && !pixel_fault && !pick_fault) test_targets();
+#endif
     tig_rect_exit(); SDL_DestroyTexture(tig_video_state.texture); SDL_DestroyRenderer(r);
     SDL_DestroySurface(output); SDL_DestroySurface(tig_video_state.surface); SDL_DestroySurface(panel.surface);
     SDL_DestroySurface(world.surface); return 0;
