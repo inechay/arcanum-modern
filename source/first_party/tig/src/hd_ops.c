@@ -88,8 +88,10 @@ static bool blit(SDL_Surface *src, const SDL_Rect *from, SDL_Surface *dst, const
 {
     /* SDL ignores destination size. Source cropping moves the destination;
      * clipping that destination then advances the source by the same amount. */
-    SDL_Rect r;
-    if (!SDL_GetRectIntersection(from, &(SDL_Rect){0,0,src->w,src->h}, &r)) return true;
+    SDL_Rect bounds = {0,0,src->w,src->h}, r;
+    if (!from) from = &bounds;
+    if (!to) to = &bounds; /* only the origin is used */
+    if (!SDL_GetRectIntersection(from, &bounds, &r)) return true;
     int64_t x = (int64_t)to->x + r.x - from->x, y = (int64_t)to->y + r.y - from->y;
     if (x >= dst->w || y >= dst->h) return true;
     const HdTarget *prev = hd_target_get(dst);

@@ -20,6 +20,19 @@ static void test_ops(SDL_Surface *front)
     CHECK(!tig_video_buffer_fill(&world, NULL, 0x102030));
     hd_targets_window(false);
     const HdTarget *dst = hd_target_get(front), *mid = hd_target_get(bridge->surface);
+    SDL_Rect at = {1,0,2,1}, covered[] = {{1,0,WIDTH-1,HEIGHT}, {0,0,2,1}, {0,0,WIDTH,HEIGHT}, at};
+    for (int i = 0; i < 4; ++i) {
+        CHECK(!tig_video_fill(NULL, 0) && SDL_SetSurfaceClipRect(front, i == 3 ? &at : NULL));
+        uint64_t order = dst->order;
+        CHECK(hd_ops_blit(world.surface, i == 1 ? &at : NULL, front, i == 0 ? &at : NULL, 0));
+        CHECK(dst->order > order && !hd_targets_rejections());
+        for (int y = 0; y < HEIGHT; ++y) for (int x = 0; x < WIDTH; ++x) {
+            uint32_t expected = SDL_PointInRect(&(SDL_Point){x,y}, &covered[i]) ? 0x102030 : 0;
+            CHECK((((uint32_t *)((Uint8 *)front->pixels + y*front->pitch))[x] & 0xffffff) == expected);
+            for (int k = 0; k < 4; ++k) CHECK(sample(dst,2*x + k%2,2*y + k/2) == expected);
+        }
+    }
+    CHECK(SDL_SetSurfaceClipRect(front, NULL));
     const HdTarget *w = hd_target_begin(world.surface, NULL);
     CHECK(w && mid && dst && mid->pitch == 4*mid->w && w->pitch > 4*w->w);
     for (int y = 0; y < w->h; ++y)
