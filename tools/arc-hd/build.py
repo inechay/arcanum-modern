@@ -115,7 +115,9 @@ def plan(root, module, recipe, spec):
                 size += w*h*16*len(r['palettes'])
                 count += len(r['palettes'])
         check(size <= 64<<20 and count <= 4096, 'pilot pack budget')
-        groups[sha(encode([tool, family, group]))] = group
+        # Storage is a local witness, not a render input. Keep full records for the final recheck.
+        content = [{k:v for k,v in r.items() if k not in ('source_kind','source_location')} for r in group]
+        groups[sha(encode([tool, family, content]))] = group
     counts = [[k,sum(len(r['frames'])*len(r['palettes']) for r in g)] for k,g in groups.items()]
     return dict(tool, groups=counts), groups, size+count*16384+(16<<20)
 
@@ -210,7 +212,7 @@ def run(command, store, *args):
             check(n<=65536 and (p.name in expected or p.name.casefold() not in expected),p)
     if command in ('activate','rollback') and live[:1]!=[version]:
         check(command!='rollback' or live[1:]==[version], 'not previous version')
-        check(target==plan(root,module,recipe,spec)[0], 'source changed during verification')
+        check((target,groups)==plan(root,module,recipe,spec)[:2], 'source changed during verification')
         write(active,encode([version]+live[:1]))
     print(version)
 
