@@ -17,6 +17,8 @@ typedef struct HdPublication {
         HD_TEXTURE, HD_RESET, HD_HELD } reason; /* last attempt */
 } HdPublication;
 HdPublication tig_video_publication(void);
+typedef void (*HdLayer)(SDL_Renderer *);
+void tig_video_world_layers(HdLayer ui, HdLayer cursor);
 #endif
 
 typedef unsigned TigFadeFlags;

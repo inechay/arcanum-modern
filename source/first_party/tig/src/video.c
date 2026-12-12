@@ -272,7 +272,7 @@ int tig_video_flip(void)
     HdPublication next = { .serial = published.serial + 1 };
     if (!hd_publish_frame(&next)) {
         BENCH_END(parent);
-        published.reason = HD_HELD;
+        published.reason = SDL_GetAtomicInt(&device_lost) ? HD_RESET : HD_HELD;
         return TIG_ERR_GENERIC;
     }
 #else
@@ -315,7 +315,7 @@ int tig_video_flip(void)
     BENCH_END(parent);
 #ifdef ARC_HD_SLICE
     if (!hd_current(&next) || !BENCH_PRESENT(BENCH_PATH_TIG, SDL_RenderPresent(tig_video_state.renderer))) {
-        published.reason = HD_HELD;
+        published.reason = SDL_GetAtomicInt(&device_lost) ? HD_RESET : HD_HELD;
         return TIG_ERR_GENERIC;
     }
     published = next;
@@ -1087,6 +1087,7 @@ int tig_video_buffer_blit(TigVideoBufferBlitInfo* blit_info)
 
         hd_target_legacy(blit_info->src_video_buffer->surface, blit_info->dst_video_buffer->surface, NULL);
         if (!SDL_BlitSurfaceScaled(blit_info->src_video_buffer->surface, &native_src_rect, blit_info->dst_video_buffer->surface, &native_dst_rect, scale_mode)) {
+            hd_write(NULL, blit_info->dst_video_buffer->surface, false, false);
             return TIG_ERR_GENERIC;
         }
     } else {
@@ -1405,6 +1406,7 @@ void tig_video_window_destroy(void)
     hd_release_texture();
     published = (HdPublication){0};
     hd_front_incomplete = watching = armed = false;
+    hd_failed_count = 0;
 #endif
     if (tig_video_state.surface != NULL) {
         SDL_DestroySurface(tig_video_state.surface);

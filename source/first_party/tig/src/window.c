@@ -390,7 +390,7 @@ int tig_window_display(void)
     BENCH_BEGIN(parent, BS_WINDOW);
 #ifdef ARC_HD_SLICE
     /* Retry a failed window composition from the retained logical buffers. */
-    if (hd_front_incomplete && !tig_window_dirty_rects) tig_window_invalidate_rect(NULL);
+    if (hd_front_incomplete && !hd_failed_count && !tig_window_dirty_rects) tig_window_invalidate_rect(NULL);
 #endif
     if (tig_window_dirty_rects != NULL) {
         rc = tig_mouse_get_state(&mouse_state);
@@ -401,7 +401,7 @@ int tig_window_display(void)
 
         node = tig_window_dirty_rects;
 #ifdef ARC_HD_SLICE
-        if (hd_front_incomplete) {
+        if (hd_front_incomplete && !hd_failed_count) {
             node->rect = tig_window_screen_rect;
             hd_front_incomplete = false;
         }
@@ -465,9 +465,7 @@ void sub_51D050(TigRect* src_rect, TigVideoBuffer* dst_video_buffer, int dx, int
 
     head = tig_rect_node_create();
     if (head == NULL) {
-#ifdef ARC_HD_SLICE
-        if (hd_targets_enabled()) hd_front_incomplete = true;
-#endif
+        hd_write(NULL, NULL, false, false);
         return;
     }
 
@@ -548,9 +546,7 @@ void sub_51D050(TigRect* src_rect, TigVideoBuffer* dst_video_buffer, int dx, int
                         for (index = 0; index < num_clips; index++) {
                             node = tig_rect_node_create();
                             if (node == NULL) {
-#ifdef ARC_HD_SLICE
-                                if (hd_targets_enabled()) hd_front_incomplete = true;
-#endif
+                                hd_write(NULL, NULL, false, false);
                                 break;
                             }
 

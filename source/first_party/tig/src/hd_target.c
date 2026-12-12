@@ -11,6 +11,29 @@ static size_t used, limit;
 static int axis;
 static bool in_window, suspended;
 bool hd_front_incomplete;
+unsigned hd_failed_count;
+static SDL_Surface *failed[16];
+
+/* A window retry can repair a failed composition, not a failed producer.
+ * Full fills and destruction retire poisoned sources; overflow fails closed. */
+void hd_write(SDL_Surface *src, SDL_Surface *dst, bool ok, bool overwrite)
+{
+    if ((!limit && !suspended && !hd_failed_count) || hd_failed_count > SDL_arraysize(failed)) return;
+    unsigned pos = hd_failed_count;
+    for (unsigned i = 0; i < hd_failed_count; ++i) {
+        if (src == failed[i]) ok = false;
+        if (dst == failed[i]) pos = i;
+    }
+    if (!ok) {
+        hd_front_incomplete = true;
+        if (dst && !in_window && pos == hd_failed_count) {
+            if (pos < SDL_arraysize(failed)) failed[pos] = dst;
+            ++hd_failed_count;
+        }
+    } else if (overwrite && pos < hd_failed_count) {
+        failed[pos] = failed[--hd_failed_count];
+    }
+}
 
 bool hd_targets_enabled(void) { return limit || suspended; }
 bool hd_targets_pending(void)
@@ -67,6 +90,7 @@ const HdTarget *hd_target_get(SDL_Surface *s)
 
 void hd_target_release(SDL_Surface *s)
 {
+    hd_write(NULL, s, true, true);
     Slot *slot = lookup(s);
     if (slot) clear(slot);
 }
@@ -158,5 +182,6 @@ void hd_targets_reject(void)
 
 void hd_target_legacy(SDL_Surface *src, SDL_Surface *dst, const TigRect *rect)
 {
+    if (src) hd_write(src, dst, true, false);
     if (hd_targets_follow(src, dst) && begin(dst, rect, false)) hd_targets_reject();
 }

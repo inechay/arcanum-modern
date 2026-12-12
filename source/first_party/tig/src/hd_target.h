@@ -3,6 +3,7 @@
 
 #ifndef ARC_HD_SLICE
 #define hd_targets_configure(bytes, axis) ((void)0)
+#define hd_write(src, dst, ok, overwrite) ((void)0)
 #define hd_target_release(s) ((void)0)
 #define hd_targets_window(on) ((void)0)
 #define hd_target_legacy(src, dst, rect) ((void)0)
@@ -24,6 +25,8 @@ size_t hd_targets_bytes(void);
 bool hd_targets_enabled(void);
 bool hd_targets_pending(void);
 extern bool hd_front_incomplete;
+extern unsigned hd_failed_count;
+void hd_write(SDL_Surface *src, SDL_Surface *dst, bool ok, bool overwrite);
 const HdTarget *hd_target_get(SDL_Surface *logical);
 void hd_target_release(SDL_Surface *logical);
 void hd_targets_window(bool composing);
