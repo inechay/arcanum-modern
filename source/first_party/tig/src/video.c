@@ -1,5 +1,5 @@
 #include "tig/video.h"
-#include "hd_target.h"
+#include "hd_ops.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -201,11 +201,7 @@ int tig_video_blit(TigVideoBuffer* src_video_buffer, TigRect* src_rect, TigRect*
     native_dst_rect.w = clamped_dst_rect.width;
     native_dst_rect.h = clamped_dst_rect.height;
 
-    hd_target_blit(src_video_buffer->surface, &native_src_rect, tig_video_state.surface, &native_dst_rect);
-    SDL_BlitSurface(src_video_buffer->surface,
-        &native_src_rect,
-        tig_video_state.surface,
-        &native_dst_rect);
+    hd_ops_blit(src_video_buffer->surface, &native_src_rect, tig_video_state.surface, &native_dst_rect, 0);
 
     return TIG_OK;
 }
@@ -233,8 +229,7 @@ int tig_video_fill(const TigRect* rect, tig_color_t color)
     native_rect.w = clamped_rect.width;
     native_rect.h = clamped_rect.height;
 
-    hd_target_legacy(NULL, tig_video_state.surface, &clamped_rect);
-    if (!SDL_FillSurfaceRect(tig_video_state.surface, &native_rect, color)) {
+    if (!hd_ops_fill(tig_video_state.surface, &native_rect, color)) {
         return TIG_ERR_GENERIC;
     }
 
@@ -670,8 +665,7 @@ int tig_video_buffer_fill(TigVideoBuffer* video_buffer, TigRect* rect, tig_color
         native_rect.h = rect->height;
     }
 
-    hd_target_legacy(NULL, video_buffer->surface, rect ? rect : &video_buffer->frame);
-    if (!SDL_FillSurfaceRect(video_buffer->surface, rect != NULL ? &native_rect : NULL, color)) {
+    if (!hd_ops_fill(video_buffer->surface, rect != NULL ? &native_rect : NULL, color)) {
         return TIG_ERR_GENERIC;
     }
 
@@ -977,10 +971,9 @@ int tig_video_buffer_blit(TigVideoBufferBlitInfo* blit_info)
     native_dst_rect.y = blit_dst_rect.y;
     native_dst_rect.w = blit_dst_rect.width;
     native_dst_rect.h = blit_dst_rect.height;
-    hd_target_legacy(blit_info->src_video_buffer->surface, blit_info->dst_video_buffer->surface,
-        (blit_info->flags & TIG_VIDEO_BUFFER_BLIT_BLEND_COLOR_LERP) ? NULL : &blit_dst_rect);
 
     if ((blit_info->flags & TIG_VIDEO_BUFFER_BLIT_BLEND_COLOR_LERP) != 0) {
+        hd_target_legacy(blit_info->src_video_buffer->surface, blit_info->dst_video_buffer->surface, NULL);
         // 0x5221A2
         // The algorithm is adopted from `TIG_ART_BLT_BLEND_COLOR_LERP` blitter.
         // It is used to blit townmap tiles with partially obscured edges. These
@@ -1071,11 +1064,13 @@ int tig_video_buffer_blit(TigVideoBufferBlitInfo* blit_info)
             ? SDL_SCALEMODE_LINEAR
             : SDL_SCALEMODE_NEAREST;
 
+        hd_target_legacy(blit_info->src_video_buffer->surface, blit_info->dst_video_buffer->surface, NULL);
         if (!SDL_BlitSurfaceScaled(blit_info->src_video_buffer->surface, &native_src_rect, blit_info->dst_video_buffer->surface, &native_dst_rect, scale_mode)) {
             return TIG_ERR_GENERIC;
         }
     } else {
-        if (!SDL_BlitSurface(blit_info->src_video_buffer->surface, &native_src_rect, blit_info->dst_video_buffer->surface, &native_dst_rect)) {
+        if (!hd_ops_blit(blit_info->src_video_buffer->surface, &native_src_rect,
+                blit_info->dst_video_buffer->surface, &native_dst_rect, blit_info->flags)) {
             return TIG_ERR_GENERIC;
         }
     }
@@ -1256,8 +1251,7 @@ int tig_video_buffer_load_from_bmp(const char* filename, TigVideoBuffer** video_
     blit_rect.w = surface->w;
     blit_rect.h = surface->h;
 
-    hd_target_blit(surface, &blit_rect, (*video_buffer_ptr)->surface, &blit_rect);
-    if (!SDL_BlitSurface(surface, &blit_rect, (*video_buffer_ptr)->surface, &blit_rect)) {
+    if (!hd_ops_blit(surface, &blit_rect, (*video_buffer_ptr)->surface, &blit_rect, 0)) {
         if ((flags & 0x1) != 0) {
             tig_video_buffer_destroy(*video_buffer_ptr);
         }
@@ -1468,6 +1462,7 @@ int tig_video_buffer_data_to_bmp(SDL_Surface* surface, TigRect* rect, const char
         return TIG_ERR_IO;
     }
 
+    hd_target_legacy(NULL, surface, NULL);
     if (rect->x == 0
         && rect->y == 0
         && rect->width == surface->w

@@ -6,7 +6,6 @@
 #define hd_target_release(s) ((void)0)
 #define hd_targets_window(on) ((void)0)
 #define hd_target_legacy(src, dst, rect) ((void)0)
-#define hd_target_blit(src, from, dst, to) ((void)0)
 #else
 #include "tig/rect.h"
 
@@ -25,7 +24,9 @@ size_t hd_targets_bytes(void);
 const HdTarget *hd_target_get(SDL_Surface *logical);
 void hd_target_release(SDL_Surface *logical);
 void hd_targets_window(bool composing);
-void hd_target_blit(SDL_Surface *src, const SDL_Rect *from, SDL_Surface *dst, const SDL_Rect *to);
+bool hd_targets_follow(SDL_Surface *src, SDL_Surface *dst);
+void hd_targets_reject(void);
+uint64_t hd_targets_rejections(void); /* sticky until a fresh configuration */
 void hd_target_legacy(SDL_Surface *src, SDL_Surface *dst, const TigRect *rect);
 
 /* Begin only a participating physical write. On success acknowledge its saved
