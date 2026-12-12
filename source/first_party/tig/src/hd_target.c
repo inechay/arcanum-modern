@@ -90,8 +90,8 @@ static const HdTarget *begin(SDL_Surface *s, const TigRect *rect, bool physical)
 
     TigRect r = rect ? *rect : (TigRect){0, 0, s->w, s->h};
     SDL_Rect bounds = {0, 0, s->w, s->h};
-    /* CPU locks can ignore the SDL clip. Bound unmirrored writes conservatively. */
-    if (physical && !SDL_GetSurfaceClipRect(s, &bounds)) goto suspend;
+    /* A NULL legacy rect denotes raw CPU access, unconstrained by SDL. */
+    if ((physical || rect) && !SDL_GetSurfaceClipRect(s, &bounds)) goto suspend;
     int x = SDL_max(bounds.x, r.x), y = SDL_max(bounds.y, r.y);
     int64_t right = SDL_min(bounds.x + bounds.w, (int64_t)r.x + r.width);
     int64_t bottom = SDL_min(bounds.y + bounds.h, (int64_t)r.y + r.height);
@@ -133,4 +133,13 @@ void hd_target_legacy(SDL_Surface *src, SDL_Surface *dst, const TigRect *rect)
      * Logical writes alone cannot initialize or repair physical samples. */
     if (!limit || !(in_window || lookup(src) || lookup(dst))) return;
     begin(dst, rect, false);
+}
+
+void hd_target_blit(SDL_Surface *src, const SDL_Rect *from, SDL_Surface *dst, const SDL_Rect *to)
+{
+    /* SDL_BlitSurface ignores destination size; cropping the source shifts its origin. */
+    SDL_Rect r;
+    if (!limit || !SDL_GetRectIntersection(from, &(SDL_Rect){0,0,src->w,src->h}, &r)) return;
+    int64_t x = (int64_t)to->x + r.x - from->x, y = (int64_t)to->y + r.y - from->y;
+    if (x < dst->w && y < dst->h) hd_target_legacy(src, dst, &(TigRect){x,y,r.w,r.h});
 }

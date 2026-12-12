@@ -42,7 +42,9 @@ static void test_targets(void)
     hd_target_finish(alias, t->order, false);
     CHECK(t->valid && t->pixels[0] == 23 && t->pixels[5] == 0x11111111);
     CHECK(!hd_target_begin(s, &outside) && t->valid);
+    CHECK(SDL_SetSurfaceClipRect(s, &(SDL_Rect){1,2,1,1}));
     CHECK(!tig_video_buffer_lock(&world) && !t->valid && !tig_video_buffer_unlock(&world));
+    CHECK(t->clip.w == t->w && t->clip.h == t->h && SDL_SetSurfaceClipRect(s, NULL));
     CHECK(hd_target_begin(s, NULL));
     old = t->order;
     hd_target_release(s);
@@ -104,7 +106,22 @@ static void test_targets(void)
     memset(dst->pixels, 0, bytes);
     hd_target_finish(front, dst->order, true);
     CHECK(!tig_window_display() && dst->valid); /* clean flip */
-    CHECK(!tig_video_fill(&partial, 0) && !dst->valid);
+    old = dst->order;
+    CHECK(SDL_SetSurfaceClipRect(front, &(SDL_Rect){4,3,2,1}));
+    CHECK(!tig_video_fill(&(TigRect){1,3,1,1}, 0) && dst->valid && dst->order == old);
+    CHECK((row[1] & 0xffffff) == 0x802060 && dst->clip.w == dst->w);
+    CHECK(!tig_video_fill(&(TigRect){3,3,2,1}, 0x9876) && !dst->valid && dst->order > old);
+    CHECK((row[4] & 0xffffff) == 0x9876 && dst->clip.x == 8 && dst->clip.w == 2);
+    CHECK(SDL_SetSurfaceClipRect(front, NULL) && !tig_video_fill(NULL, 0));
+    CHECK(!tig_video_buffer_fill(&world, NULL, 0x1234));
+    TigRect from = {0,0,4,1}, to = {-2,3,4,1};
+    CHECK(!tig_video_blit(&world, &from, &to));
+    for (int i = 0; i < WIDTH; ++i) CHECK((row[i] & 0xffffff) == (i < 4 ? 0x1234 : 0));
+    CHECK(dst->clip.x == 0 && dst->clip.w == 8 && dst->clip.y == 6 && dst->clip.h == 2);
+    CHECK(!tig_video_fill(NULL, 0));
+    from.x = -1;
+    CHECK(!tig_video_blit(&world, &from, &to) && dst->clip.x == 2 && dst->clip.w == 6);
+    for (int i = 0; i < WIDTH; ++i) CHECK((row[i] & 0xffffff) == (i && i < 4 ? 0x1234 : 0));
     CHECK(tig_video_resize_logical(1,1) && hd_targets_bytes() == bytes);
     CHECK(!tig_video_resize_logical(800,600) && !hd_targets_bytes());
     fputs("PASS: physical target lifetime, ordered scratch, clips, validity and byte limits\n", stderr);

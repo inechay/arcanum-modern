@@ -5,8 +5,8 @@
 #include "tig/bench_trace.h"
 #ifdef ARC_HD_SLICE
 #include "hd_group.h"
-#include "hd_target.h"
 #endif
+#include "hd_target.h"
 #include "classic_types.inc"
 #include "rect.c"
 #include "color.c"
