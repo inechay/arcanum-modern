@@ -1,0 +1,218 @@
+"""Offline pilot only. Python 3.10+ on Linux/macOS, beside the built arc-hd and reader."""
+import ctypes, fcntl, functools, hashlib, json, os, re, shutil, struct, subprocess, sys, zlib
+from pathlib import Path
+
+here = Path(__file__).resolve()
+reader = ctypes.CDLL(str(here.with_name('libarc-hd-reader.so')))
+reader.native_id.restype = ctypes.c_char_p
+sha = lambda b: hashlib.sha256(b).hexdigest()
+encode = lambda obj: json.dumps(obj, sort_keys=True, separators=(',', ':')).encode()
+name = lambda key, n: f'images/{key}_{n}.png'
+def check(ok, reason):
+    if not ok: raise ValueError(reason)
+
+def png(w, h, raw):
+    def chunk(tag, b):
+        return struct.pack('>I', len(b)) + tag + b + struct.pack('>I', zlib.crc32(tag+b))
+    # Fixed filter 0, stored DEFLATE blocks; no host encoder heuristics or metadata.
+    body = bytearray(b'\x78\x01')
+    for i in range(0, len(raw), 65535):
+        block = raw[i:i+65535]
+        body += struct.pack('<BHH', i+65535 >= len(raw), len(block), 65535-len(block)) + block
+    body += struct.pack('>I', zlib.adler32(raw))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>2I5B', w,h,8,6,0,0,0))
+            + chunk(b'sRGB', b'\0') + chunk(b'IDAT', body) + chunk(b'IEND', b''))
+
+def samples(root, module, r):
+    sizes = [w*h for w,h in (f['logical_size'] for f in r['frames'])]
+    data = ctypes.create_string_buffer(1024*len(r['palettes']) + sum(sizes))
+    check(reader.load_art(os.fsencode(root), module.encode(), r['art_path'].encode(),
+               bytes.fromhex(r['source_sha256']), data, ctypes.c_size_t(len(data))), 'source changed')
+    colors, frames, i = {}, [], 0
+    for p in r['palettes']:
+        colors[p] = [bytes(4)] + [data[j:j+4] for j in range(i+4, i+1024, 4)]
+        i += 1024
+    for n in sizes:
+        frames.append(data[i:i+n])
+        i += n
+    return colors, frames
+
+def render(root, module, group, recipe):
+    cells = [samples(root, module, r) for r in group]
+    for j, r in enumerate(group):
+        colors, frames = cells[j]
+        for p, palette in colors.items():
+            if recipe == 'chart':  # Independently drawn asymmetric fixture; never a player recipe.
+                check(r['source_sha256']=='92ac8c66f3522425e77e5290455c02a5d481df6bb2942c4f862385a681d61272', 'not the synthetic chart')
+            for f, indices in zip(r['frames'], frames):
+                w,h = f['logical_size']
+                # Only compatible static strips have known adjacency. Outside is a mask.
+                def at(x, y):
+                    if not 0 <= y < h:
+                        return 0
+                    if 0 <= x < w:
+                        return indices[y*w+x]
+                    k = j + (1 if x >= w else -1)
+                    if len(frames) == 1 and 0 <= k < len(cells):
+                        c, adjacent = cells[k]
+                        width,height = group[k]['frames'][0]['logical_size']
+                        if len(adjacent) == 1 and height == h and c.get(p) == palette:
+                            return adjacent[0][y*width + (width-1 if x < 0 else 0)]
+                    return 0
+                raw = bytearray()
+                for y in range(h*2):
+                    raw.append(0)
+                    for x in range(w*2):
+                        a,b = x//2,y//2
+                        v = at(a,b)
+                        if recipe == 'corners' and v > 1:
+                            dx,dy = 2*(x%2)-1,2*(y%2)-1
+                            edge = at(a+dx,b)
+                            if (edge > 1 and edge == at(a,b+dy) and at(a-dx,b) == v
+                                    and at(a,b-dy) == v and at(a+dx,b+dy) == edge):
+                                v = edge
+                        if recipe == 'chart' and (x,y) in ((0,0),(1,1),(3,0),(5,4)):
+                            v = 4
+                        raw += palette[v]
+                yield png(w*2,h*2,raw)
+
+def read(path, limit=16<<20):
+    check(not path.is_symlink() and path.is_file() and path.stat().st_size <= limit, path)
+    return path.read_bytes()
+
+def stage(tmp, path, data):
+    tmp.unlink(missing_ok=True)
+    with tmp.open('xb') as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f)
+    tmp.replace(path)
+
+def folder(path, create):
+    if create: path.mkdir(mode=0o700, exist_ok=True)
+    check(not path.is_symlink() and path.is_dir(), path)
+
+def plan(root, module, recipe, spec):
+    check(recipe in ('nearest', 'corners', 'chart'), 'unknown recipe')
+    groups, seen, size, count = {}, set(), 0, 0
+    picks = json.loads(read(Path(spec), 1<<20))
+    check(isinstance(picks,list) and 1 <= len(picks) <= 8, 'expected 1..8 families')
+    tool = dict(backend='cpu-stored-png-1', recipe=recipe, toolchain=sha(here.read_bytes()),
+                native=reader.native_id().decode(), module=module, scale=2, schema_version=1)
+    for family, members in picks:
+        check(isinstance(members,list) and 1 <= len(members) <= 64
+              and all(isinstance(m,list) and len(m)==2 for m in members), 'bad group')
+        cmd = [here.with_name('arc-hd'),'plan',root,module,family,*sum(members, [])]
+        result = json.loads(subprocess.check_output(cmd))
+        by_path = {r['art_path']:r for r in result['resources']}
+        group = [by_path[path] for path,witness in members]
+        check(result['runtime_verified'] and not seen.intersection(by_path), 'duplicate or unverified')
+        seen.update(by_path)
+        for r in group:
+            for f in r['frames']:
+                w,h = f['logical_size']
+                check(max(w,h) <= 8192 and w*h <= 1<<20, 'pilot image budget')
+                size += w*h*16*len(r['palettes'])
+                count += len(r['palettes'])
+        check(size <= 64<<20 and count <= 4096, 'pilot pack budget')
+        groups[sha(encode([tool, family, group]))] = group
+    counts = [[k,sum(len(r['frames'])*len(r['palettes']) for r in g)] for k,g in groups.items()]
+    return dict(tool, groups=counts), groups, size+count*16384+(16<<20)
+
+def run(command, store, *args):
+    store = Path(store).absolute()
+    if command=='uninstall':
+        version, = args
+        check(re.fullmatch('[a-f0-9]{64}',version), 'bad version')
+    else:
+        root, module, recipe, spec, rights = args
+        check(rights=='--owned-local' and command in ('build','verify','activate','rollback'), 'usage')
+        root = Path(root).resolve()
+        check(not store.resolve().is_relative_to(root), 'store inside installation')
+        target, groups, required = plan(root, module, recipe, spec)
+        version = sha(encode(target))
+    folder(store, command=='build')
+    fcntl.flock(os.open(store,os.O_RDONLY), fcntl.LOCK_EX | fcntl.LOCK_NB)  # process lifetime
+    marker = store/'.arc-hd-store'
+    if command=='build' and not any(store.iterdir()):
+        marker.touch(exist_ok=False)
+    check(read(marker,0)==b'', 'not a private store')
+    write = functools.partial(stage, store/'.arc-hd-txn')  # one reserved scratch name under lock
+    active, pack, receipt = store/'active', store/version, store/(version+'.json')
+    live = json.loads(read(active,256)) if active.exists() or active.is_symlink() else []
+    check(isinstance(live,list) and len(live)<=2 and all(re.fullmatch('[a-f0-9]{64}',v) for v in live), active)
+    writing = command=='build' and version not in live
+    # Live and rollback bytes are already charged; budget a stage plus replacement.
+    check(not writing or shutil.disk_usage(store).free >= required+(17<<20), 'insufficient space')
+    if writing and not receipt.exists():
+        check(not pack.exists() and not pack.is_symlink() and not receipt.is_symlink(), 'unmanaged version')
+        write(receipt,encode(dict(target=target, hashes={})))
+    journal = json.loads(read(receipt))
+    check(sha(encode(journal['target']))==version, 'receipt mismatch')
+    folder(pack,writing)
+    folder(pack/'images',writing)
+    if command=='uninstall':
+        counts = journal['target']['groups']
+        check(1<=len(counts)<=8 and all(re.fullmatch('[a-f0-9]{64}',k)
+              and type(n) is int and 0<n<=4096 for k,n in counts),receipt)
+        write(active,encode([] if live[:1]==[version] else [v for v in live if v!=version]))
+        for key,n in counts:
+            for i in range(n):
+                (pack/name(key,i)).unlink(missing_ok=True)
+        for path in (pack/'manifest.json',receipt):
+            path.unlink(missing_ok=True)
+        for path in (pack/'images', pack):
+            if not any(path.iterdir()):
+                path.rmdir()
+        return
+    resources = []
+    for key, group in groups.items():
+        frames = []
+        for r in group:
+            entries = [dict(f,palette=p) for p in r['palettes'] for f in r['frames']]
+            resources.append(dict({k:r[k] for k in ('art_path','source_sha256','rotations',
+                'frames_per_rotation','fps','action_frame')}, scale=2, frames=entries))
+            frames.extend(entries)
+        cached = None
+        if writing:
+            for v in [version]+live:
+                previous = json.loads(read(store/(v+'.json')))
+                check(sha(encode(previous['target']))==v, 'cache receipt mismatch')
+                old = previous['hashes'].get(key,[])
+                if len(old) != len(frames):
+                    continue
+                folder(store/v,False)
+                folder(store/v/'images',False)
+                paths = [store/v/name(key,i) for i in range(len(old))]
+                if all(path.exists() and sha(read(path,17<<20))==d for path,d in zip(paths,old)):
+                    cached = (read(path,17<<20) for path in paths)
+                    print('reuse',key,file=sys.stderr)
+                    break
+        for i,(frame,data) in enumerate(zip(frames,cached or render(root,module,group,recipe),strict=True)):
+            image = name(key,i)
+            if writing and (cached is None or v!=version):
+                write(pack/image,data)
+            check(read(pack/image,17<<20)==data,image)
+            frame.update(image=image,image_sha256=sha(data))
+        digests = [f['image_sha256'] for f in frames]
+        if writing:
+            journal['hashes'][key] = digests
+            write(receipt,encode(journal))
+        check(journal['hashes'][key]==digests,receipt)
+    manifest = encode(dict(schema_version=1,pack_id='arc-pilot',pack_version='0.1.0',
+                           pixel_format='rgba8-srgb-straight',resources=resources))
+    if writing:
+        write(pack/'manifest.json',manifest)
+    check(read(pack/'manifest.json')==manifest,'manifest mismatch')
+    names = {Path(f['image']).name for r in resources for f in r['frames']}
+    for directory, expected in ((pack,{'manifest.json','images'}),(pack/'images',names)):
+        for n,p in enumerate(directory.iterdir(),3):  # include . and .. as TIG does
+            check(n<=65536 and (p.name in expected or p.name.casefold() not in expected),p)
+    if command in ('activate','rollback') and live[:1]!=[version]:
+        check(command!='rollback' or live[1:]==[version], 'not previous version')
+        check(target==plan(root,module,recipe,spec)[0], 'source changed during verification')
+        write(active,encode([version]+live[:1]))
+    print(version)
+
+if __name__ == '__main__':
+    run(*sys.argv[1:])

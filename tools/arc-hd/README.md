@@ -15,3 +15,14 @@ no mirrored directions, interpolated frames, palette colours or pixels are emitt
 plan, not a v1 pack manifest. Limit: 64 selected members, 32768 stored frames and 64 Mi indexed samples
 per invocation. `tests/hd_slice/source_scan.py` creates all of its own assets; its TIG probe runs
 only inside the generated fixture. Never use that test mount harness on a player's installation.
+
+## Offline 2× pilot (Linux/macOS build tree, Python 3.10+)
+`python3 build/source-plan/arc-hd.py build STORE ROOT MODULE nearest SPEC --owned-local`
+requires local-use rights and a new private STORE outside ROOT. SPEC: `[["strip",[["art/a.art","<sha256>@art/a.art"]]]]`.
+Use independent target witnesses, one group per complete action or static strip left-to-right. `corners` uses compatible
+equal-height, matched-palette neighbours; `chart` is synthetic only. One worker, 8 groups, 4096 images, 16 MiB each, 64 MiB total.
+Build resumes groups and prints VERSION. Substitute verify or activate to check exact bytes and current winners.
+Activate swaps STORE/active [current, previous?] without editing settings. Use rollback with the prior recipe/spec.
+For private transfer, copy VERSION/ and VERSION.json (receipt) to a store with empty .arc-hd-store marker, not active;
+verify on target. `python3 build/source-plan/arc-hd.py uninstall STORE VERSION` removes only that managed version.
+Removing the current version returns to Classic. Keep all data outside git and release packages.
