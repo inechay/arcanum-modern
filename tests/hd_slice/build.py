@@ -1,7 +1,18 @@
 """Synthetic only. Compare exact PNG octets, then exercise the real v1 reader."""
-import hashlib, json, struct, subprocess, sys, tempfile, zlib
+import hashlib, json, os, runpy, struct, subprocess, sys, tempfile, zlib
 from pathlib import Path
 
+if len(sys.argv)>3:  # disposable worker for interruption, rename failure or a different decoder build
+    builder, inject, *args = sys.argv[1:]
+    run, replace = runpy.run_path(builder)['run'], Path.replace
+    def rename(self, path):
+        if inject in (path.name,path.suffix): raise OSError('injected')
+        replace(self,path)
+        if inject=='kill' and path.suffix=='.json' and json.loads(path.read_bytes()).get('hashes'): os._exit(9)
+    Path.replace = rename
+    if inject=='decoder':
+        run.__globals__['reader'].native_id = lambda: b'0'*64
+    sys.exit(run(*args))
 builder, probe = sys.argv[1:]
 west = bytes([2,3,3, 1,2,2, 0,2,2])
 east = bytes([3,3,3, 3,3,3, 2,2,2])
@@ -29,19 +40,7 @@ with tempfile.TemporaryDirectory() as tmp:
             groups.append(['action',[member('walk',west,last)]])
         spec.write_text(json.dumps(groups))
     def run(op, recipe='nearest', fail=False, inject='', target=store, reused=0):
-        # Kill after the first complete family, or inject a failed rename at a chosen destination.
-        prefix = [builder]
-        if inject:
-            hook = f"""import os,runpy,sys,pathlib,json
-replace=pathlib.Path.replace
-def rename(self,path):
-    if path.name=='{inject}' or path.suffix=='{inject}': raise OSError('injected')
-    replace(self,path)
-    if '{inject}'=='kill' and path.suffix=='.json' and json.loads(path.read_bytes()).get('hashes'): os._exit(9)
-pathlib.Path.replace=rename
-sys.argv=sys.argv[1:]
-runpy.run_path(sys.argv[0],run_name='__main__')"""
-            prefix = ['-c',hook,builder]
+        prefix = [__file__,builder,inject] if inject else [builder]
         args = [recipe] if op=='uninstall' else [root,'Arcanum',recipe,spec,'--owned-local']
         p = subprocess.run([sys.executable,*prefix,op,target,*args],capture_output=True,text=True)
         assert bool(p.returncode)==fail and p.stderr.count('reuse ')==reused, p.stderr
@@ -58,10 +57,20 @@ runpy.run_path(sys.argv[0],run_name='__main__')"""
     assert subprocess.check_output([probe,store/a],input=b'').startswith(b'arc-pilot\n')
     assert frames(a)[0]['image_sha256']=='09a62ba7834b63977b7991757d3c6f23e9f362796e42e5ba8937d4f6f527bb4b'
     assert len(frames(a))==34 and frames(a)[-1]['palette']==3 and frames(a)[-1]['rotation']==7
+    newer = run('build',inject='decoder')
+    assert all(l['image']!=r['image'] for l,r in zip(frames(a),frames(newer)))
     before = pointer.read_bytes()
     run('build','corners',fail=True,inject='.png')
     assert pointer.read_bytes()==before
     b = run('build','corners')
+    for alias in ('Manifest.json','Images','images/'+Path(frames(b)[0]['image']).name.upper()):
+        extra = store/b/alias
+        if extra.exists(): continue  # case-insensitive host
+        extra.write_bytes(b'copy')
+        for op in ('verify','activate'):
+            run(op,'corners',fail=True)
+        assert pointer.read_bytes()==before and extra.read_bytes()==b'copy'
+        extra.unlink()
     def pixels(version):
         data = (store/version/frames(version)[0]['image']).read_bytes()
         return zlib.decompress(data[data.index(b'IDAT')+4:-16])
@@ -82,12 +91,11 @@ runpy.run_path(sys.argv[0],run_name='__main__')"""
         c = run('build',reused=1)
         assert [i for i,(l,r) in enumerate(zip(frames(a),frames(c))) if l['image']!=r['image']]==changed
     setup(chart=True)
+    d = run('build','chart')
+    assert pixels(d)[1]==4 and pixels(d)[5]==2 and run('verify','chart')==d
     (root/'art/west.art').write_bytes(art(other))
     run('activate','chart',fail=True)
     assert json.loads(pointer.read_bytes())==[a,b]
-    setup(chart=True)
-    d = run('build','chart')
-    assert pixels(d)[1]==4 and pixels(d)[5]==2 and run('verify','chart')==d
     keep = store/b/'images/user.png'
     keep.write_bytes(b'mine')
     run('uninstall',b)

@@ -2,6 +2,7 @@
 #include "worlded/assets.hpp"
 #include "world_updates_codec.h"
 #include <cstring>
+extern "C" const char* native_id() { return ARC_HD_ID; }
 
 extern "C" int load_art(const char* root, const char* module, const char* path,
                         const void* expected, unsigned char* dst, size_t remaining) try {

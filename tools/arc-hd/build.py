@@ -3,11 +3,13 @@ import ctypes, fcntl, functools, hashlib, json, os, re, shutil, struct, subproce
 from pathlib import Path
 
 here = Path(__file__).resolve()
+reader = ctypes.CDLL(str(here.with_name('libarc-hd-reader.so')))
+reader.native_id.restype = ctypes.c_char_p
 sha = lambda b: hashlib.sha256(b).hexdigest()
 encode = lambda obj: json.dumps(obj, sort_keys=True, separators=(',', ':')).encode()
+name = lambda key, n: f'images/{key}_{n}.png'
 def check(ok, reason):
-    if not ok:
-        raise ValueError(reason)
+    if not ok: raise ValueError(reason)
 
 def png(w, h, raw):
     def chunk(tag, b):
@@ -24,8 +26,7 @@ def png(w, h, raw):
 def samples(root, module, r):
     sizes = [w*h for w,h in (f['logical_size'] for f in r['frames'])]
     data = ctypes.create_string_buffer(1024*len(r['palettes']) + sum(sizes))
-    load = ctypes.CDLL(str(here.with_name('libarc-hd-reader.so'))).load_art
-    check(load(os.fsencode(root), module.encode(), r['art_path'].encode(),
+    check(reader.load_art(os.fsencode(root), module.encode(), r['art_path'].encode(),
                bytes.fromhex(r['source_sha256']), data, ctypes.c_size_t(len(data))), 'source changed')
     colors, frames, i = {}, [], 0
     for p in r['palettes']:
@@ -88,21 +89,16 @@ def stage(tmp, path, data):
     tmp.replace(path)
 
 def folder(path, create):
-    if create:
-        path.mkdir(mode=0o700, exist_ok=True)
+    if create: path.mkdir(mode=0o700, exist_ok=True)
     check(not path.is_symlink() and path.is_dir(), path)
-
-def name(key, n):
-    return f'images/{key}_{n}.png'
 
 def plan(root, module, recipe, spec):
     check(recipe in ('nearest', 'corners', 'chart'), 'unknown recipe')
-    # Explicit ordered groups; each selection is [canonical ART path, SHA256@winning-location].
     groups, seen, size, count = {}, set(), 0, 0
     picks = json.loads(read(Path(spec), 1<<20))
     check(isinstance(picks,list) and 1 <= len(picks) <= 8, 'expected 1..8 families')
     tool = dict(backend='cpu-stored-png-1', recipe=recipe, toolchain=sha(here.read_bytes()),
-                scanner='worlded-plan-1', module=module, scale=2, schema_version=1)
+                native=reader.native_id().decode(), module=module, scale=2, schema_version=1)
     for family, members in picks:
         check(isinstance(members,list) and 1 <= len(members) <= 64
               and all(isinstance(m,list) and len(m)==2 for m in members), 'bad group')
@@ -146,9 +142,8 @@ def run(command, store, *args):
     live = json.loads(read(active,256)) if active.exists() or active.is_symlink() else []
     check(isinstance(live,list) and len(live)<=2 and all(re.fullmatch('[a-f0-9]{64}',v) for v in live), active)
     writing = command=='build' and version not in live
-    if writing:
-        # Live and rollback bytes are already charged; leave room for a full stage plus replacement.
-        check(shutil.disk_usage(store).free >= required+(17<<20), 'insufficient space')
+    # Live and rollback bytes are already charged; budget a stage plus replacement.
+    check(not writing or shutil.disk_usage(store).free >= required+(17<<20), 'insufficient space')
     if writing and not receipt.exists():
         check(not pack.exists() and not pack.is_symlink() and not receipt.is_symlink(), 'unmanaged version')
         write(receipt,encode(dict(target=target, hashes={})))
@@ -209,6 +204,10 @@ def run(command, store, *args):
     if writing:
         write(pack/'manifest.json',manifest)
     check(read(pack/'manifest.json')==manifest,'manifest mismatch')
+    names = {Path(f['image']).name for r in resources for f in r['frames']}
+    for directory, expected in ((pack,{'manifest.json','images'}),(pack/'images',names)):
+        for n,p in enumerate(directory.iterdir(),3):  # include . and .. as TIG does
+            check(n<=65536 and (p.name in expected or p.name.casefold() not in expected),p)
     if command in ('activate','rollback') and live[:1]!=[version]:
         check(command!='rollback' or live[1:]==[version], 'not previous version')
         check(target==plan(root,module,recipe,spec)[0], 'source changed during verification')
