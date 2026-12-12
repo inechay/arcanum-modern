@@ -13,9 +13,8 @@ static bool in_window, suspended;
 bool hd_front_incomplete;
 unsigned hd_failed_count;
 static SDL_Surface *failed[16];
-
-/* A window retry can repair a failed composition, not a failed producer.
- * Full overwrites and destruction retire poisoned sources; overflow fails closed. */
+/* Only the front itself can be repaired from the retained inputs. */
+bool hd_inputs_ready(SDL_Surface *front) { return !hd_failed_count || (hd_failed_count == 1 && failed[0] == front); }
 void hd_write(SDL_Surface *src, SDL_Surface *dst, bool ok, bool overwrite) {
     if ((!limit && !suspended && !hd_failed_count) || hd_failed_count > SDL_arraysize(failed)) return;
     unsigned pos = hd_failed_count;
@@ -31,7 +30,7 @@ void hd_write(SDL_Surface *src, SDL_Surface *dst, bool ok, bool overwrite) {
         hd_front_incomplete = true;
         if (dst && !in_window && pos == hd_failed_count
             && ++hd_failed_count <= SDL_arraysize(failed)) failed[pos] = dst;
-    } else if (overwrite && pos < hd_failed_count) failed[pos] = failed[--hd_failed_count];
+    } else if (!in_window && overwrite && pos < hd_failed_count) failed[pos] = failed[--hd_failed_count];
 }
 bool hd_targets_enabled(void) { return limit || suspended; }
 bool hd_targets_pending(void) {

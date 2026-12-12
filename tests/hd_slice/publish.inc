@@ -9,20 +9,19 @@ static void capture(SDL_Renderer *r) {
 static void native_cursor(SDL_Renderer *r) {
     ++overlays;
     if (reset_at_cursor) CHECK(SDL_PushEvent(&(SDL_Event){.type=SDL_EVENT_RENDER_DEVICE_RESET}));
-    CHECK(SDL_SetRenderLogicalPresentation(r,0,0,SDL_LOGICAL_PRESENTATION_DISABLED));
-    CHECK(SDL_RenderTexture(r,marker,NULL,&(SDL_FRect){9,6,1,1}));
-    CHECK(SDL_SetRenderLogicalPresentation(r,WIDTH,HEIGHT,SDL_LOGICAL_PRESENTATION_LETTERBOX));
+    CHECK(SDL_SetRenderLogicalPresentation(r,0,0,SDL_LOGICAL_PRESENTATION_DISABLED)
+        && SDL_RenderTexture(r,marker,NULL,&(SDL_FRect){9,6,1,1})
+        && SDL_SetRenderLogicalPresentation(r,WIDTH,HEIGHT,SDL_LOGICAL_PRESENTATION_LETTERBOX));
 }
 static void read_world(SDL_Renderer *r) {
     unsigned color;
-    CHECK(++reads == 1 && !tig_video_buffer_get_pixel_color(&world,0,0,&color) && color == 0x102030);
+    CHECK(++reads == 1 && !tig_video_buffer_get_pixel_color(&world,0,0,&color) && color == 0x102030 && hd_targets_rejections());
     capture(r);
 }
-
 static void verify_frame(SDL_Surface *output, int reason) {
     uint64_t serial = published.serial;
     int attempts = present_count, layers = overlays, tick = frame;
-    CHECK(!tig_video_flip() && present_count == attempts+1 && overlays == layers+1 && frame == tick);
+    CHECK(!tig_video_flip() && present_count == attempts+1 && overlays == layers+1 && frame == tick && reads == (reason == HD_REJECTED));
     HdPublication result = tig_video_publication();
     CHECK(result.serial == serial+1 && result.reason == reason && result.hd == (reason == HD_READY));
     for (int y = 0; y < HEIGHT*2; ++y) for (int x = 0; x < WIDTH*2; ++x) {
@@ -32,26 +31,22 @@ static void verify_frame(SDL_Surface *output, int reason) {
         p = (uint32_t *)((Uint8 *)output->pixels + y*output->pitch);
         CHECK((p[1+x] & 0xffffff) == (x+1 == 9 && y == 6 ? 0xaabb77 : expected));
         float u,v;
-        CHECK(SDL_RenderCoordinatesFromWindow(tig_video_state.renderer,1+x,y,&u,&v));
-        CHECK((int)u == x/2 && (int)v == y/2);
+        CHECK(SDL_RenderCoordinatesFromWindow(tig_video_state.renderer,1+x,y,&u,&v) && (int)u == x/2 && (int)v == y/2);
     }
     SDL_DestroySurface(base_capture);
 }
-
 static void test_publish(SDL_Surface *front) {
     TigVideoState saved = tig_video_state;
     CHECK(SDL_Init(SDL_INIT_EVENTS));
     hd_start_watch();
     SDL_Surface *box = SDL_CreateSurface(2*WIDTH+2,2*HEIGHT,SDL_PIXELFORMAT_XRGB8888);
-    CHECK(watching && box);
     SDL_Renderer *r = tig_video_state.renderer = SDL_CreateSoftwareRenderer(box);
-    CHECK(r && SDL_SetRenderLogicalPresentation(r,WIDTH,HEIGHT,SDL_LOGICAL_PRESENTATION_LETTERBOX));
+    CHECK(watching && box && r && SDL_SetRenderLogicalPresentation(r,WIDTH,HEIGHT,SDL_LOGICAL_PRESENTATION_LETTERBOX));
     CHECK(SDL_SetDefaultTextureScaleMode(r,SDL_SCALEMODE_NEAREST));
     tig_video_state.texture = SDL_CreateTexture(r,front->format,SDL_TEXTUREACCESS_STREAMING,WIDTH,HEIGHT);
     marker = SDL_CreateTexture(r,front->format,SDL_TEXTUREACCESS_STREAMING,1,1);
     CHECK(marker && SDL_UpdateTexture(marker,NULL,&(uint32_t){0xaabb77},4));
-    tig_fade_state.enabled = false;
-    cursor_overlay = NULL;
+    tig_fade_state.enabled = false; cursor_overlay = NULL;
     hd_targets_configure(4096,4096);
     CHECK(!tig_video_buffer_fill(&world,NULL,0x102030));
     const HdTarget *t = hd_target_begin(world.surface,NULL);
@@ -60,34 +55,34 @@ static void test_publish(SDL_Surface *front) {
         for (int x = 0; x < t->w; ++x) t->pixels[y*(t->pitch/4)+x] = checker(x,y);
     hd_target_finish(world.surface,t->order,true);
     tig_window_invalidate_rect(NULL);
-    CHECK(!tig_window_display() && published.hd);
-    CHECK(SDL_SetRenderLogicalPresentation(r,8,4,SDL_LOGICAL_PRESENTATION_LETTERBOX));
+    CHECK(!tig_window_display() && published.hd && SDL_SetRenderLogicalPresentation(r,8,4,SDL_LOGICAL_PRESENTATION_LETTERBOX));
     CHECK(!tig_video_flip() && published.reason == HD_OUTPUT && !published.hd);
     CHECK(SDL_SetRenderLogicalPresentation(r,WIDTH,HEIGHT,SDL_LOGICAL_PRESENTATION_LETTERBOX));
-    tig_video_world_layers(capture,native_cursor);
-    native_overlay = capture;
-    cursor_overlay = native_cursor;
+    tig_video_world_layers(native_overlay = capture, cursor_overlay = native_cursor);
     CHECK(!tig_video_fill(&(TigRect){2,1,1,1},0x456789));
     verify_frame(box,HD_READY);
-    fail_uploads = 1;
-    verify_frame(box,HD_TEXTURE);
+    fail_uploads = 1; verify_frame(box,HD_TEXTURE);
     int before = present_count;
     fail_uploads = 2;
     CHECK(tig_video_flip() && !fail_uploads && published.reason == HD_HELD && present_count == before);
     verify_frame(box,HD_READY);
-    native_overlay = read_world;
-    verify_frame(box,HD_REJECTED);
-    CHECK(reads == 1 && hd_targets_rejections());
+    native_overlay = read_world; verify_frame(box,HD_REJECTED);
     native_overlay = cursor_overlay = NULL;
     hd_targets_configure(0,0);
     CHECK(!tig_video_flip() && published.reason == HD_CLASSIC && !physical);
     hd_targets_configure(4096,4096);
     before = present_count;
-    CHECK(SDL_LockSurface(world.surface));
+    int tick = frame;
+    CHECK(!tig_video_buffer_fill(&world,NULL,0x536789) && SDL_LockSurface(panel.surface));
+    CHECK(!tig_video_blit(&panel,&panel.frame,&panel.frame) && hd_failed_count && tig_video_flip());
+    SDL_UnlockSurface(panel.surface);
+    CHECK(SDL_SetSurfaceClipRect(front,&(SDL_Rect){1,0,WIDTH-1,HEIGHT}) && !tig_window_display() && hd_failed_count);
+    CHECK(SDL_SetSurfaceClipRect(front,NULL) && SDL_LockSurface(world.surface));
     tig_window_invalidate_rect(NULL);
     CHECK(!tig_window_display() && hd_front_incomplete && present_count == before);
     SDL_UnlockSurface(world.surface);
-    CHECK(!tig_window_display() && !hd_front_incomplete && present_count == before+1);
+    CHECK(!tig_window_display() && !hd_front_incomplete && !hd_failed_count && present_count == before+1);
+    CHECK(frame == tick && (((uint32_t *)box->pixels)[1] & 0xffffff) == 0x536789);
     hd_targets_configure(4096,4096);
     CHECK(hd_target_begin(world.surface,NULL) && !tig_video_flip() && published.reason == HD_INCOMPLETE);
     CHECK(!tig_video_buffer_fill(&world,&(TigRect){0,0,1,1},0xee0011) && SDL_LockSurface(panel.surface));
@@ -118,11 +113,9 @@ static void test_publish(SDL_Surface *front) {
     reset_at_cursor = true;
     CHECK(SDL_UpdateTexture(marker,NULL,&(uint32_t){0},4));
     CHECK(tig_video_flip() && tig_video_flip() && published.reason == HD_RESET && published.serial == serial && present_count == before+3);
-    hd_targets_configure(0,0);
-    SDL_RemoveEventWatch(hd_reset_watch,NULL);
+    hd_targets_configure(0,0); SDL_RemoveEventWatch(hd_reset_watch,NULL);
     hd_release_texture();
-    SDL_DestroyRenderer(r);
-    SDL_DestroySurface(box);
+    SDL_DestroyRenderer(r); SDL_DestroySurface(box);
     SDL_QuitSubSystem(SDL_INIT_EVENTS);
     tig_video_state = saved;
     fputs("PASS: physical publication, occlusion, native edges, producer/rejection/reset recovery gates\n",stderr);

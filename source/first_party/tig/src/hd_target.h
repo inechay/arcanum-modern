@@ -26,6 +26,8 @@ bool hd_targets_enabled(void);
 bool hd_targets_pending(void);
 extern bool hd_front_incomplete;
 extern unsigned hd_failed_count;
+bool hd_inputs_ready(SDL_Surface *front);
+bool hd_covers(TigVideoBuffer *src, const TigRect *r);
 void hd_write(SDL_Surface *src, SDL_Surface *dst, bool ok, bool overwrite);
 const HdTarget *hd_target_get(SDL_Surface *logical);
 void hd_target_release(SDL_Surface *logical);

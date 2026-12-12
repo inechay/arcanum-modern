@@ -6,7 +6,16 @@ static HdLayer world_ui, world_cursor;
 static bool watching, armed;
 HdPublication tig_video_publication(void) { return published; }
 void tig_video_world_layers(HdLayer ui, HdLayer cursor) { world_ui = ui; world_cursor = cursor; }
-
+/* The window compositor partitions the screen into opaque copies and solid fills. */
+bool hd_covers(TigVideoBuffer *src, const TigRect *r) {
+    SDL_Surface *s = src ? src->surface : tig_video_state.surface;
+    SDL_Rect clip;
+    SDL_BlendMode mode;
+    if (!SDL_GetSurfaceClipRect(s,&clip) || clip.w != s->w || clip.h != s->h) return false;
+    if (!src) return hd_inputs_ready(s) && !r->x && !r->y && r->width == s->w && r->height == s->h;
+    return r->x >= 0 && r->y >= 0 && r->x <= s->w-r->width && r->y <= s->h-r->height
+        && !SDL_SurfaceHasColorKey(s) && SDL_GetSurfaceBlendMode(s,&mode) && mode == SDL_BLENDMODE_NONE;
+}
 /* Only renderer reinitialization can vouch for native caches after reset. */
 static bool SDLCALL hd_reset_watch(void *data, SDL_Event *event) {
     (void)data;
@@ -23,7 +32,6 @@ static void hd_release_texture(void) {
     if (physical) SDL_DestroyTexture(physical);
     physical = NULL;
 }
-
 static bool hd_current(const HdPublication *frame) {
     if (hd_front_incomplete || hd_failed_count || SDL_GetAtomicInt(&device_lost)) return false;
     if (!frame->hd) return true;
@@ -31,7 +39,6 @@ static bool hd_current(const HdPublication *frame) {
     return t && t->valid && t->generation == frame->generation && t->order == frame->order
         && !hd_targets_pending() && !hd_targets_rejections();
 }
-
 static bool hd_fits(SDL_Renderer *r, const HdTarget *t) {
     SDL_FRect d;
     int width, height, w, h;
@@ -43,7 +50,6 @@ static bool hd_fits(SDL_Renderer *r, const HdTarget *t) {
         && d.x >= 0 && d.y >= 0 && d.x+d.w <= width && d.y+d.h <= height
         && d.x == SDL_floorf(d.x) && d.y == SDL_floorf(d.y) && SDL_GetRenderScale(r,&x,&y) && x == 1 && y == 1;
 }
-
 static bool hd_draw_base(SDL_Texture *texture, const void *pixels, int width, int height, int pitch) {
     SDL_Renderer *r = tig_video_state.renderer;
     if (armed && (!texture || texture->w != width || texture->h != height || pitch/4 < width)) return false;
@@ -51,11 +57,9 @@ static bool hd_draw_base(SDL_Texture *texture, const void *pixels, int width, in
     bool ok = SDL_UpdateTexture(texture, NULL, pixels, pitch);
     (void)bench_stage(BS_FINAL);
     bench_upload(width, height, pitch, SDL_PIXELFORMAT_XRGB8888, ok);
-    /* Preserve legacy upload diagnostics only before first activation. */
     if (!armed) { SDL_RenderClear(r); SDL_RenderTexture(r,texture,NULL,NULL); return true; }
     return ok && SDL_RenderClear(r) && SDL_RenderTexture(r,texture,NULL,NULL) && SDL_FlushRenderer(r);
 }
-
 /* Select Classic before any unknown callback: never replay a layer. */
 static bool hd_publish_frame(HdPublication *next) {
     SDL_Surface *s = tig_video_state.surface;

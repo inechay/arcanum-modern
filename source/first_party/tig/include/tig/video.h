@@ -20,7 +20,6 @@ HdPublication tig_video_publication(void);
 typedef void (*HdLayer)(SDL_Renderer *);
 void tig_video_world_layers(HdLayer ui, HdLayer cursor);
 #endif
-
 typedef unsigned TigFadeFlags;
 
 #define TIG_FADE_OUT 0x0u

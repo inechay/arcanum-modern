@@ -1549,7 +1549,8 @@ int tig_video_resize_logical(int width, int height)
     hd_targets_configure(0, 0);
 #ifdef ARC_HD_SLICE
     hd_release_texture();
-    hd_front_incomplete = false;
+    hd_target_release(tig_video_state.surface);
+    hd_front_incomplete = hd_failed_count != 0;
 #endif
     SDL_DestroySurface(tig_video_state.surface); SDL_DestroyTexture(tig_video_state.texture);
     tig_video_state.surface = surface; tig_video_state.texture = texture;
