@@ -6,14 +6,12 @@ import struct
 import subprocess
 import sys
 import tempfile
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_worlded import archive
 
 planner, probe = map(lambda arg: str(Path(arg).resolve()), sys.argv[1:])
 key = 'art/unit.art'
 sha = lambda b: hashlib.sha256(b).hexdigest()
-
 
 def art(rotations, value, action=-1, slots=(0, 1, 2, 3), broken=False):
     flags = 1 if rotations == 1 else 0
@@ -24,7 +22,6 @@ def art(rotations, value, action=-1, slots=(0, 1, 2, 3), broken=False):
     return (data + bytes(1024 * len(slots)) +
             b''.join(struct.pack('<3I4i', 2, 2, len(run), -3-r, 7, f, -4) for r, f in cells) +
             run * len(cells))
-
 
 with tempfile.TemporaryDirectory(prefix='arc-hd-synthetic-') as tmp:
     root = Path(tmp)
@@ -46,9 +43,11 @@ with tempfile.TemporaryDirectory(prefix='arc-hd-synthetic-') as tmp:
     def winner(data, rotations, action, palettes, origin):
         native = subprocess.run([probe], cwd=root, text=True, capture_output=True, timeout=10)
         assert native.returncode == 0, native.stderr
-        digest, native_action = native.stdout.split()
+        receipt, native_action = native.stdout.split()
+        digest, winner_path = receipt.split('@', 1)
+        assert winner_path == origin
         assert (digest, int(native_action)) == (sha(data), action)
-        plan = cmd('plan', r'ART\Unit.Art', digest)
+        plan = cmd('plan', r'ART\Unit.Art', receipt)
         assert plan['runtime_verified'] and plan['family'] == 'unit-pilot'
         (r,) = plan['resources']
         assert (r['art_path'], r['path_sha256'], r['source_sha256'], r['source_kind']) == (key, sha(key.encode()), digest, 'loose' if origin.endswith('.art') else 'archive')
@@ -56,7 +55,7 @@ with tempfile.TemporaryDirectory(prefix='arc-hd-synthetic-') as tmp:
         assert (r['action_frame'], r['fps'], r['rotations'], r['frames_per_rotation'], r['palettes']) == (action, 12, rotations, 2, palettes)
         assert r['frames'] == [dict(rotation=d, frame=f, logical_size=[2,2], anchor=[-3-d,7], offset=[f,-4])
                                for d in range(rotations) for f in range(2)]
-        return digest
+        return receipt
 
     one, eight = art(1, 1, 1, (0, 3)), art(8, 2)
     dat('tig.dat', one)
@@ -67,18 +66,29 @@ with tempfile.TemporaryDirectory(prefix='arc-hd-synthetic-') as tmp:
     path.parent.mkdir(parents=True)
     old = winner(eight, 8, -1, [0,1,2,3], 'modules/Arcanum.patch2')
     loose = art(1, 3, 1, (0, 3))
+    path.write_bytes(eight)  # Identical member bytes, legitimately winning loose layer.
+    winner(eight, 8, -1, [0,1,2,3], 'modules/Arcanum/art/unit.art')
+    assert 'Runtime winner mismatch' in cmd('plan', key, old, ok=False)
     path.write_bytes(loose)
     winner(loose, 1, 1, [0,3], 'modules/Arcanum/art/unit.art')
     assert 'Runtime winner mismatch' in cmd('plan', key, old, ok=False)
     assert not cmd('scan', key)['runtime_verified']
+    alias = path.with_name('Unit.art')
+    alias.write_bytes(loose)
+    observed = subprocess.check_output([probe], cwd=root, text=True).split()[0]
+    assert 'Ambiguous' in cmd('plan', key, observed, ok=False)
+    path.unlink()  # A single different spelling in a higher layer remains valid.
+    winner(loose, 1, 1, [0,3], 'modules/Arcanum/art/Unit.art')
+    alias.rename(path)
     path.write_bytes(art(1, 1, broken=True))
-    assert cmd('plan', key, sha(path.read_bytes()), ok=False)
+    assert 'truncated binary' in cmd('plan', key, subprocess.check_output([probe], cwd=root, text=True).split()[0], ok=False).lower()
     path.unlink()
     winner(eight, 8, -1, [0,1,2,3], 'modules/Arcanum.patch2')
     # TIG ignores patch numbers beyond its limit; WorldEd indexes them. No fallback.
-    dat('modules/Arcanum.patch10', loose)
-    assert subprocess.check_output([probe], cwd=root, text=True).split()[0] == old
-    assert 'Runtime winner mismatch' in cmd('plan', key, old, ok=False)
+    for inactive in (eight, loose):  # Equal bytes first; then change ONLY the inactive patch.
+        dat('modules/Arcanum.patch10', inactive)
+        assert subprocess.check_output([probe], cwd=root, text=True).split()[0] == old
+        assert 'Runtime winner mismatch' in cmd('plan', key, old, ok=False)
     (root/'modules/Arcanum.patch10').unlink()
     # Real manual-UAP hotfix precedence: incomplete activation ignored, complete wins.
     dat('Arcanum5.dat', one)
@@ -87,13 +97,15 @@ with tempfile.TemporaryDirectory(prefix='arc-hd-synthetic-') as tmp:
     dat(hot+'Arcanum.PATCH8', loose)
     winner(eight, 8, -1, [0,1,2,3], 'modules/Arcanum.patch2')
     (root/hot/'ready').write_bytes(b'1.1.0-en-1\n')
-    winner(loose, 1, 1, [0,3], hot+'Arcanum.PATCH8')
+    active = winner(loose, 1, 1, [0,3], hot+'Arcanum.PATCH8')
     sibling = path.with_name('a.art')
     sibling.write_bytes(one)
-    both = cmd('plan', key, sha(loose), 'art/a.art', sha(one))
+    other = subprocess.check_output([probe, 'art/a.art'], cwd=root, text=True).split()[0]
+    both = cmd('plan', key, active, 'art/a.art', other)
     assert [r['art_path'] for r in both['resources']] == ['art/a.art', key]
-    assert 'mismatch' in cmd('plan', 'art/a.art', sha(one), key, old, ok=False)
+    assert 'mismatch' in cmd('plan', 'art/a.art', other, key, old, ok=False)
     assert 'Duplicate' in cmd('plan', key, old, r'ART\UNIT.ART', old, ok=False)
     cmd('plan', '../unit.art', old, ok=False)
+    cmd('plan', key, sha(eight), ok=False)  # Bare bytes are not a mount witness.
     cmd('plan', key, ok=False)
 print('PASS: independent TIG winners/header, changed/unsupported overlays, family fail-closed, RLE, palettes and stored geometry')

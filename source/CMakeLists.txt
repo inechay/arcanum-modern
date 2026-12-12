@@ -440,7 +440,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/game/modern_uap.c ../shared/world_updates_codec.c)
     target_include_directories(check-hd-source PRIVATE src first_party/tig/src ../shared)
     target_compile_options(check-hd-source PRIVATE -ffunction-sections -fdata-sections)
-    target_link_options(check-hd-source PRIVATE -Wl,--gc-sections)
+    target_link_options(check-hd-source PRIVATE -Wl,--gc-sections -Wl,--wrap=compat_fopen)
     target_link_libraries(check-hd-source PRIVATE tig)
     set(oracle_inc "${CMAKE_CURRENT_BINARY_DIR}/classic_types.inc" "${CMAKE_CURRENT_BINARY_DIR}/classic_steps.inc")
     add_custom_command(OUTPUT ${oracle_inc}

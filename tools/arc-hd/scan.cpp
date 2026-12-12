@@ -30,18 +30,34 @@ std::string art_path(const std::string& raw) {
     return p;
 }
 
+std::string location(const fs::path& root, const fs::path& file) {
+    const auto relative = file.lexically_relative(root);
+    require(!relative.empty() && *relative.begin() != "..", "Source outside installation");
+    auto dir = root;
+    auto fold = [](std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c += 'a'-'A'; return s; };
+    for (const auto& part : relative) {
+        unsigned n = 0;
+        const auto key = fold(part.u8string());
+        for (const auto& entry : fs::directory_iterator(dir))
+            if (fold(entry.path().filename().u8string()) == key) ++n;
+        require(n == 1, "Ambiguous source component: " + key);
+        dir /= part;
+        require(!fs::is_symlink(dir), "Redirected source component: " + key);
+    }
+    return relative.generic_u8string();
+}
+
 void inspect(std::ostream& out, const Installation& install, const fs::path& root, const std::string& path,
              const std::string& expected, std::uint64_t& pixel_budget, unsigned& frames_left) {
     require(install.contains(path), "Missing selected member: " + path);
-    const auto& source = install.resources().at(path).back();
-    const auto relative = fs::canonical(source.file).lexically_relative(root);
-    require(!relative.empty() && *relative.begin() != "..", "Source outside installation");
-    const auto origin = relative.generic_u8string();
+    const auto& sources = install.resources().at(path);
+    std::string origin;
+    for (const auto& candidate : sources) origin = location(root, candidate.file);
     for (unsigned char c : origin) require(c >= 32 && c < 127 && c != '"' && c != '\\',
         "Cannot represent winning location as portable ASCII");
     auto data = install.read(path); // The last active source only; never retry a shadowed entry.
     const auto sha = hash(data.data(), data.size());
-    require(expected.empty() || expected == sha, "Runtime winner mismatch: " + path);
+    require(expected.empty() || expected == sha + "@" + origin, "Runtime winner mismatch: " + path);
     Art art(std::move(data));
     const auto count = art.rotations() * art.frames();
     require(count <= frames_left, "Family exceeds 32768 stored frames");
@@ -50,7 +66,7 @@ void inspect(std::ostream& out, const Installation& install, const fs::path& roo
         && art.action_frame() < static_cast<int>(art.frames()), "Unsupported ART timing: " + path);
     out << "{\"art_path\":\"" << path << "\",\"source_sha256\":\"" << sha
         << "\",\"path_sha256\":\"" << hash(path.data(), path.size()) << "\",\"source_kind\":\""
-        << (source.archive ? "archive" : "loose") << "\",\"source_location\":\"" << origin
+        << (sources.back().archive ? "archive" : "loose") << "\",\"source_location\":\"" << origin
         << "\",\"rotations\":" << art.rotations() << ",\"frames_per_rotation\":" << art.frames()
         << ",\"fps\":" << art.fps() << ",\"action_frame\":" << art.action_frame() << ",\"palettes\":[";
     for (unsigned p=0; p<4; ++p) if (art.palette_available(p)) out << (p ? "," : "") << p;
@@ -74,7 +90,7 @@ int main(int argc, char** argv) try {
     const int stride = plan ? 2 : 1;
     require(argc >= 5+stride && (plan || std::string(argv[1]) == "scan") && (argc-5)%stride == 0
         && (argc-5)/stride <= 64,
-        "Usage: arc-hd scan ROOT MODULE FAMILY ART... | arc-hd plan ROOT MODULE FAMILY ART RUNTIME_SHA256 [ART SHA...]");
+        "Usage: arc-hd scan ROOT MODULE FAMILY ART... | arc-hd plan ROOT MODULE FAMILY ART SHA256@ORIGIN [ART SHA256@ORIGIN...]");
     const std::string module = argv[3], family = argv[4];
     require(!module.empty() && module.size() <= 64 && module.find_first_not_of(
         std::string(token) + "ABCDEFGHIJKLMNOPQRSTUVWXYZ") == module.npos, "Invalid module");
@@ -83,10 +99,10 @@ int main(int argc, char** argv) try {
     std::map<std::string,std::string> selected;
     for (int i=5; i<argc; i+=stride) {
         auto path = art_path(argv[i]);
-        std::string sha = plan ? argv[i+1] : "";
-        require(!plan || (sha.size()==64 && sha.find_first_not_of("0123456789abcdef")==sha.npos),
-            "Expected independent runtime SHA-256 for " + path);
-        require(selected.emplace(path, sha).second, "Duplicate canonical family member: " + path);
+        std::string witness = plan ? argv[i+1] : "";
+        require(!plan || (witness.size()>65 && witness[64]=='@' && witness.find_first_not_of("0123456789abcdef")==64),
+            "Expected independent runtime SHA256@ORIGIN for " + path);
+        require(selected.emplace(path, witness).second, "Duplicate canonical family member: " + path);
     }
     const auto root = fs::canonical(fs::u8path(argv[2]));
     require(fs::is_directory(root), "Expected an installation root, not an individual archive");
@@ -96,10 +112,10 @@ int main(int argc, char** argv) try {
     std::uint64_t budget = resource_limit;
     unsigned frames_left = 32768;
     bool first = true;
-    for (const auto& [path, sha] : selected) {
+    for (const auto& [path, witness] : selected) {
         if (!first) out << ',';
         first = false;
-        inspect(out, install, root, path, sha, budget, frames_left);
+        inspect(out, install, root, path, witness, budget, frames_left);
     }
     std::cout << out.str() << "]}\n";
     return 0;
