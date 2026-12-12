@@ -436,6 +436,12 @@ endif()
 # Asset-free test executable; no change to default build or game linkage.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(oracle "${CMAKE_CURRENT_SOURCE_DIR}/../tests/hd_slice")
+    add_executable(check-hd-source EXCLUDE_FROM_ALL "${oracle}/source_probe.c" "${oracle}/source_header.c"
+        src/game/modern_uap.c ../shared/world_updates_codec.c)
+    target_include_directories(check-hd-source PRIVATE src first_party/tig/src ../shared)
+    target_compile_options(check-hd-source PRIVATE -ffunction-sections -fdata-sections)
+    target_link_options(check-hd-source PRIVATE -Wl,--gc-sections -Wl,--wrap=compat_fopen)
+    target_link_libraries(check-hd-source PRIVATE tig)
     set(oracle_inc "${CMAKE_CURRENT_BINARY_DIR}/classic_types.inc" "${CMAKE_CURRENT_BINARY_DIR}/classic_steps.inc")
     add_custom_command(OUTPUT ${oracle_inc}
         COMMAND python3 "${oracle}/classic_ref.py" --generate "${CMAKE_CURRENT_BINARY_DIR}"
@@ -447,6 +453,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src first_party/tig/src first_party/tig/include)
     target_link_libraries(check-classic-ref PRIVATE SDL3::SDL3 m)
     if(ARC_HD_SLICE)
+        target_link_libraries(check-hd-source PRIVATE jansson)
         target_link_libraries(check-classic-ref PRIVATE tig jansson)
         target_link_options(check-classic-ref PRIVATE -Wl,--wrap=SDL_malloc)
     endif()
