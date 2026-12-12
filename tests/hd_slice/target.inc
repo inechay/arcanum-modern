@@ -125,6 +125,7 @@ static void test_targets(void)
     for (int x = 0; x < dst->w; ++x) CHECK(sample(dst,x,6) == (x >= 2 && x < 8 ? 0x1234 : 0));
     CHECK(tig_video_resize_logical(1,1) && hd_targets_bytes() == bytes);
     test_ops(front);
+    test_publish(front);
     CHECK(!tig_video_resize_logical(800,600) && !hd_targets_bytes());
     fputs("PASS: physical target lifetime, ordered scratch, clips, validity and byte limits\n", stderr);
 }

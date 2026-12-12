@@ -8,6 +8,7 @@ static uint32_t *row(const HdTarget *t, int y)
 bool hd_ops_fill(SDL_Surface *dst, const SDL_Rect *rect, uint32_t color)
 {
     bool ok = SDL_FillSurfaceRect(dst, rect, color);
+    if (!ok && hd_targets_enabled()) hd_front_incomplete = true;
     if (!hd_targets_follow(NULL, dst)) return ok;
     if (!ok || (dst->flags & SDL_SURFACE_LOCKED)) {
         hd_targets_reject();
@@ -123,6 +124,7 @@ static bool blit(SDL_Surface *src, const SDL_Rect *from, SDL_Surface *dst, const
 bool hd_ops_blit(SDL_Surface *src, const SDL_Rect *from, SDL_Surface *dst, const SDL_Rect *to, unsigned flags)
 {
     bool ok = SDL_BlitSurface(src, from, dst, to);
+    if (!ok && hd_targets_enabled()) hd_front_incomplete = true;
     if (hd_targets_follow(src, dst) && (!ok || flags || !blit(src, from, dst, to))) hd_targets_reject();
     return ok;
 }

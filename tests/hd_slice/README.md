@@ -19,4 +19,8 @@ World/window counts and summed clipped areas measure submitted rects, not unique
 
 ## Physical targets (#09)
 
-With `-DARC_HD_SLICE=ON`, the Classic oracle also exercises the optional main-thread target pool on a transparent window with a scratch surface. It checks ordered tracking and invalidation, not HD rendering. The pool starts disabled; configuring a byte budget and backend axis limit enables lazy allocation. A missing physical write keeps the target invalid until a complete overwrite. Shutdown, successful resize or unsafe allocation discards the pool. No physical samples are presented.
+With `-DARC_HD_SLICE=ON`, the Classic oracle also exercises the optional main-thread target pool on a transparent window with a scratch surface. It checks ordered tracking and invalidation, not HD rendering. The pool starts disabled; configuring a byte budget and backend axis limit enables lazy allocation. A missing physical write keeps the target invalid until a complete overwrite. Shutdown, successful resize or unsafe allocation discards the pool. The pool alone does not publish samples.
+
+## Frame publication (#11)
+
+The same HD-enabled check exercises an exact 2× letterboxed software output, both RGB stages, native cursor, inverse coordinates, unsupported operations, upload failure and a synthetic device reset. Only tests arm the pool so far. The last successful mode/serial and latest attempt reason are available through `tig_video_publication()`; a held frame submits no new present.

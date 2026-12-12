@@ -9,7 +9,16 @@ typedef struct {
 static Slot slots[16];
 static size_t used, limit;
 static int axis;
-static bool in_window;
+static bool in_window, suspended;
+bool hd_front_incomplete;
+
+bool hd_targets_enabled(void) { return limit || suspended; }
+bool hd_targets_pending(void)
+{
+    for (size_t i = 0; i < SDL_arraysize(slots); ++i)
+        if (slots[i].pending) return true;
+    return false;
+}
 static uint64_t serial, rejections;
 
 static void clear(Slot *slot)
@@ -25,7 +34,7 @@ void hd_targets_configure(size_t bytes, int renderer_axis)
     for (size_t i = 0; i < SDL_arraysize(slots); ++i) clear(&slots[i]);
     limit = SDL_min(bytes, 64u * 1024 * 1024);
     axis = SDL_clamp(renderer_axis, 0, 16384);
-    in_window = false;
+    in_window = suspended = false;
     rejections = 0;
 }
 
@@ -43,6 +52,7 @@ static Slot *lookup(SDL_Surface *s)
         uintptr_t a = (uintptr_t)s->pixels, b = (uintptr_t)other->pixels;
         if (a < b ? b - a < (uint64_t)s->pitch * s->h : a - b < (uint64_t)other->pitch * other->h) {
             hd_targets_configure(0, 0);
+            suspended = true;
             break;
         }
     }
@@ -111,6 +121,7 @@ static const HdTarget *begin(SDL_Surface *s, const TigRect *rect, bool physical)
 
 suspend:
     hd_targets_configure(0, 0);
+    suspended = true;
     return NULL;
 }
 

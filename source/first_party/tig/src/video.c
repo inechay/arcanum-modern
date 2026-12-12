@@ -260,17 +260,30 @@ void tig_video_set_overlay(void (*draw)(SDL_Renderer*))
     native_overlay = draw;
 }
 
+#ifdef ARC_HD_SLICE
+#include "hd_publish.inc"
+#endif
+
 // 0x51F8F0
 int tig_video_flip(void)
 {
-    SDL_Surface* surface = tig_video_state.surface;
     BENCH_BEGIN(parent, BS_UPLOAD);
+#ifdef ARC_HD_SLICE
+    HdPublication next = { .serial = published.serial + 1 };
+    if (!hd_publish_frame(&next)) {
+        BENCH_END(parent);
+        published.reason = HD_HELD;
+        return TIG_ERR_GENERIC;
+    }
+#else
+    SDL_Surface* surface = tig_video_state.surface;
     bool updated = SDL_UpdateTexture(tig_video_state.texture, NULL, surface->pixels, surface->pitch);
     (void)bench_stage(BS_FINAL);
     bench_upload(surface->w, surface->h, surface->pitch, surface->format, updated);
 
     SDL_RenderClear(tig_video_state.renderer);
     SDL_RenderTexture(tig_video_state.renderer, tig_video_state.texture, NULL, NULL);
+#endif
 
     /* Native-resolution slides participate in the engine fade, unlike HUD text. */
     if (slide_overlay != NULL) slide_overlay(tig_video_state.renderer);
@@ -300,7 +313,15 @@ int tig_video_flip(void)
     if (cursor_overlay != NULL) cursor_overlay(tig_video_state.renderer);
 
     BENCH_END(parent);
+#ifdef ARC_HD_SLICE
+    if (!hd_current(&next) || !BENCH_PRESENT(BENCH_PATH_TIG, SDL_RenderPresent(tig_video_state.renderer))) {
+        published.reason = HD_HELD;
+        return TIG_ERR_GENERIC;
+    }
+    published = next;
+#else
     BENCH_PRESENT(BENCH_PATH_TIG, SDL_RenderPresent(tig_video_state.renderer));
+#endif
 
     return TIG_OK;
 }
@@ -1359,6 +1380,9 @@ bool tig_video_window_create(TigInitInfo* init_info)
         return false;
     }
 
+#ifdef ARC_HD_SLICE
+    hd_start_watch();
+#endif
     tig_video_state.window = window;
     tig_video_state.renderer = renderer;
     tig_video_state.texture = texture;
@@ -1376,6 +1400,12 @@ bool tig_video_window_create(TigInitInfo* init_info)
 void tig_video_window_destroy(void)
 {
     hd_targets_configure(0, 0);
+#ifdef ARC_HD_SLICE
+    if (watching) SDL_RemoveEventWatch(hd_reset_watch, NULL);
+    hd_release_texture();
+    published = (HdPublication){0};
+    hd_front_incomplete = watching = armed = false;
+#endif
     if (tig_video_state.surface != NULL) {
         SDL_DestroySurface(tig_video_state.surface);
         tig_video_state.surface = NULL;
@@ -1518,6 +1548,10 @@ int tig_video_resize_logical(int width, int height)
         return TIG_ERR_GENERIC;
     }
     hd_targets_configure(0, 0);
+#ifdef ARC_HD_SLICE
+    hd_release_texture();
+    hd_front_incomplete = false;
+#endif
     SDL_DestroySurface(tig_video_state.surface); SDL_DestroyTexture(tig_video_state.texture);
     tig_video_state.surface = surface; tig_video_state.texture = texture;
     stru_610388 = (TigRect){0, 0, width, height};

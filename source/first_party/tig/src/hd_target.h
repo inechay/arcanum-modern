@@ -21,6 +21,9 @@ typedef struct {
  * Views are borrowed until the next mutation. Never sample an invalid target. */
 void hd_targets_configure(size_t bytes, int renderer_axis);
 size_t hd_targets_bytes(void);
+bool hd_targets_enabled(void);
+bool hd_targets_pending(void);
+extern bool hd_front_incomplete;
 const HdTarget *hd_target_get(SDL_Surface *logical);
 void hd_target_release(SDL_Surface *logical);
 void hd_targets_window(bool composing);
