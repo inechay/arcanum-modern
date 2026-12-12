@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(WorldEdRenaissance VERSION 0.3.0 LANGUAGES CXX)
+project(WorldEdRenaissance VERSION 0.3.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -14,6 +14,12 @@ if(MSVC)
 else()
     target_compile_options(worlded_formats PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+
+# Offline, explicit-family planner; not linked into the game.
+add_executable(arc-hd ../arc-hd/scan.cpp ../../shared/world_updates_codec.c)
+target_include_directories(arc-hd PRIVATE ../../shared)
+target_link_libraries(arc-hd PRIVATE worlded_formats)
+install(TARGETS arc-hd RUNTIME DESTINATION bin)
 
 add_executable(worlded src/main.cpp)
 target_link_libraries(worlded PRIVATE worlded_formats)
