@@ -97,7 +97,7 @@ static void test_targets(void)
     CHECK(!tig_window_display());
     const HdTarget *tmp = hd_target_get(scratch->surface), *dst = hd_target_get(front);
     CHECK(tmp && dst && tmp->order < dst->order && tmp->pixels != dst->pixels);
-    CHECK(!tmp->valid && !dst->valid && tmp->clip.y == 0 && dst->clip.y == 6);
+    CHECK(tmp->valid && !dst->valid && tmp->clip.y == 0 && dst->clip.y == 6);
     CHECK(!hd_target_get(s) && !hd_target_get(panel.surface)); /* no blanket mirroring */
     CHECK((row[0] & 0xffffff) == 0x802060 && row[WIDTH] == 0xabababab);
     CHECK(hd_targets_bytes() == bytes + (size_t)tmp->pitch * tmp->h);
@@ -110,7 +110,7 @@ static void test_targets(void)
     CHECK(SDL_SetSurfaceClipRect(front, &(SDL_Rect){4,3,2,1}));
     CHECK(!tig_video_fill(&(TigRect){1,3,1,1}, 0) && dst->valid && dst->order == old);
     CHECK((row[1] & 0xffffff) == 0x802060 && dst->clip.w == dst->w);
-    CHECK(!tig_video_fill(&(TigRect){3,3,2,1}, 0x9876) && !dst->valid && dst->order > old);
+    CHECK(!tig_video_fill(&(TigRect){3,3,2,1}, 0x9876) && dst->valid && dst->order > old);
     CHECK((row[4] & 0xffffff) == 0x9876 && dst->clip.x == 8 && dst->clip.w == 2);
     CHECK(SDL_SetSurfaceClipRect(front, NULL) && !tig_video_fill(NULL, 0));
     CHECK(!tig_video_buffer_fill(&world, NULL, 0x1234));
@@ -122,7 +122,9 @@ static void test_targets(void)
     from.x = -1;
     CHECK(!tig_video_blit(&world, &from, &to) && dst->clip.x == 2 && dst->clip.w == 6);
     for (int i = 0; i < WIDTH; ++i) CHECK((row[i] & 0xffffff) == (i && i < 4 ? 0x1234 : 0));
+    for (int x = 0; x < dst->w; ++x) CHECK(sample(dst,x,6) == (x >= 2 && x < 8 ? 0x1234 : 0));
     CHECK(tig_video_resize_logical(1,1) && hd_targets_bytes() == bytes);
+    test_ops(front);
     CHECK(!tig_video_resize_logical(800,600) && !hd_targets_bytes());
     fputs("PASS: physical target lifetime, ordered scratch, clips, validity and byte limits\n", stderr);
 }

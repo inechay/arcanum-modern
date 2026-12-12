@@ -6,7 +6,7 @@
 #ifdef ARC_HD_SLICE
 #include "hd_group.h"
 #endif
-#include "hd_target.h"
+#include "hd_ops.h"
 #include "classic_types.inc"
 #include "rect.c"
 #include "color.c"
@@ -117,6 +117,7 @@ void light_draw(GameDrawInfo* d) { (void)d; }
 #undef SDL_RenderPresent
 #undef SDL_UpdateTexture
 #ifdef ARC_HD_SLICE
+#include "ops.inc"
 #include "target.inc"
 #endif
 

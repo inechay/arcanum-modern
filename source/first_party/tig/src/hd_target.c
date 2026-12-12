@@ -10,7 +10,7 @@ static Slot slots[16];
 static size_t used, limit;
 static int axis;
 static bool in_window;
-static uint64_t serial;
+static uint64_t serial, rejections;
 
 static void clear(Slot *slot)
 {
@@ -26,6 +26,7 @@ void hd_targets_configure(size_t bytes, int renderer_axis)
     limit = SDL_min(bytes, 64u * 1024 * 1024);
     axis = SDL_clamp(renderer_axis, 0, 16384);
     in_window = false;
+    rejections = 0;
 }
 
 size_t hd_targets_bytes(void) { return used; }
@@ -124,22 +125,27 @@ void hd_target_finish(SDL_Surface *s, uint64_t order, bool overwrite)
     if (!slot || !slot->pending || slot->target.order != order) return;
     HdTarget *t = &slot->target;
     slot->pending = false;
-    t->valid = slot->was_valid || (overwrite && t->clip.w == t->w && t->clip.h == t->h);
+    t->valid = !rejections && (slot->was_valid || (overwrite && t->clip.w == t->w && t->clip.h == t->h));
+}
+
+bool hd_targets_follow(SDL_Surface *src, SDL_Surface *dst)
+{
+    return limit && (in_window || lookup(src) || lookup(dst));
+}
+
+uint64_t hd_targets_rejections(void) { return rejections; }
+
+void hd_targets_reject(void)
+{
+    /* A later full overwrite must not hide an unsupported operation this frame. */
+    if (rejections != UINT64_MAX) ++rejections;
+    for (size_t i = 0; i < SDL_arraysize(slots); ++i) {
+        slots[i].target.valid = false;
+        slots[i].pending = false;
+    }
 }
 
 void hd_target_legacy(SDL_Surface *src, SDL_Surface *dst, const TigRect *rect)
 {
-    /* Only follow actual composition destinations or an already traced chain.
-     * Logical writes alone cannot initialize or repair physical samples. */
-    if (!limit || !(in_window || lookup(src) || lookup(dst))) return;
-    begin(dst, rect, false);
-}
-
-void hd_target_blit(SDL_Surface *src, const SDL_Rect *from, SDL_Surface *dst, const SDL_Rect *to)
-{
-    /* SDL_BlitSurface ignores destination size; cropping the source shifts its origin. */
-    SDL_Rect r;
-    if (!limit || !SDL_GetRectIntersection(from, &(SDL_Rect){0,0,src->w,src->h}, &r)) return;
-    int64_t x = (int64_t)to->x + r.x - from->x, y = (int64_t)to->y + r.y - from->y;
-    if (x < dst->w && y < dst->h) hd_target_legacy(src, dst, &(TigRect){x,y,r.w,r.h});
+    if (hd_targets_follow(src, dst) && begin(dst, rect, false)) hd_targets_reject();
 }
