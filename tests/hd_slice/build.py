@@ -1,6 +1,8 @@
 """Synthetic only. Compare exact PNG octets, then exercise the real v1 reader."""
 import hashlib, json, os, runpy, struct, subprocess, sys, tempfile, zlib
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from test_worlded import archive
 
 if len(sys.argv)>3:  # disposable worker for interruption, rename failure or a different decoder build
     builder, inject, *args = sys.argv[1:]
@@ -26,14 +28,19 @@ def art(*frames):
 
 with tempfile.TemporaryDirectory() as tmp:
     root,store,spec = (Path(tmp)/s for s in ('game','versions','groups'))
-    (root/'art').mkdir(parents=True)
+    (root/'data/art').mkdir(parents=True)
     pointer = store/'active'
-    def setup(tile=east, last=east, chart=False):
+    def setup(tile=east, last=east, chart=False, archived=False):
         def member(name,*frames):
             path = 'art/'+name+'.art'
             data = art(*frames)
-            (root/path).write_bytes(data)
-            return [path, hashlib.sha256(data).hexdigest()+'@'+path]
+            if archived and name=='east':
+                (root/'arcanum1.dat').write_bytes(archive([(r'art\east.art',data,True)]))
+                origin = 'arcanum1.dat'
+            else:
+                origin = 'data/'+path
+                (root/origin).write_bytes(data)
+            return [path, hashlib.sha256(data).hexdigest()+'@'+origin]
         groups = [['strip',[member('west',west)]]]
         if not chart:
             groups[0][1].append(member('east',tile))
@@ -48,7 +55,7 @@ with tempfile.TemporaryDirectory() as tmp:
     def frames(version):
         manifest = store/version/'manifest.json'
         return [f for r in json.loads(manifest.read_bytes())['resources'] for f in r['frames']]
-    setup()
+    setup(archived=True)
     run('build',fail=True,inject='kill')
     a = run('build',reused=1)
     for s in ('clean','second'):
@@ -60,6 +67,15 @@ with tempfile.TemporaryDirectory() as tmp:
     newer = run('build',inject='decoder')
     assert all(l['image']!=r['image'] for l,r in zip(frames(a),frames(newer)))
     before = pointer.read_bytes()
+    # Same path and bytes in a higher loose layer: require its new witness but keep the pack.
+    tile_path = root/'data/art/east.art'
+    tile_path.write_bytes(art(east))
+    run('verify',fail=True)
+    run('activate',fail=True)
+    setup()
+    assert a==run('verify')==run('build')==run('activate')
+    assert a==run('build',target=store.parent/'clean',reused=2)==run('build',target=store.parent/'loose')
+    assert pointer.read_bytes()==before
     run('build','corners',fail=True,inject='.png')
     assert pointer.read_bytes()==before
     b = run('build','corners')
@@ -85,15 +101,19 @@ with tempfile.TemporaryDirectory() as tmp:
     run('rollback')
     assert json.loads(pointer.read_bytes())==[a,b]
     other = bytes([4])+east[1:]
+    before = pointer.read_bytes()
+    tile_path.write_bytes(art(other))
+    run('verify',fail=True)  # same origin, stale digest
     for tile,last,changed in ((other,east,[0,1]),(east,other,list(range(2,34)))):
         setup(tile,last)
         run('verify',fail=True)
         c = run('build',reused=1)
+        assert c!=a and run('verify')==c and pointer.read_bytes()==before
         assert [i for i,(l,r) in enumerate(zip(frames(a),frames(c))) if l['image']!=r['image']]==changed
     setup(chart=True)
     d = run('build','chart')
     assert pixels(d)[1]==4 and pixels(d)[5]==2 and run('verify','chart')==d
-    (root/'art/west.art').write_bytes(art(other))
+    (root/'data/art/west.art').write_bytes(art(other))
     run('activate','chart',fail=True)
     assert json.loads(pointer.read_bytes())==[a,b]
     keep = store/b/'images/user.png'
